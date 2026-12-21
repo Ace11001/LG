@@ -20,7 +20,3 @@ npm run dev      # Start local dev server
 npm test         # Run Vitest unit tests
 npm run build    # Type-check and build production bundle
 ```
-
-## Notes
-
-See [NOTES.md](./NOTES.md) for architecture details, design decisions, known behaviors, and future ideas.

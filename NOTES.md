@@ -45,8 +45,7 @@
 
 ## Known Behavior & Gotchas
 1. **Truth Table input discovery:** `generateTruthTable()` currently sweeps **`SWITCH`** and **`BUTTON`** components only. It does **not** sweep `CLOCK` sources, so circuits driven purely by clocks (like `ProbeAndCLKtest`) show 0 input columns with clocks fixed at `0`.
-2. **Duplicate overlapping placement:** Clicking a palette item multiple times without moving the cursor or canvas places new components at the same coordinates (e.g., two `CLOCK` blocks stacked at `(240, 200)` in `ProbeAndCLKtest`).
-3. **Hazards & race conditions (current engine):** Zero-delay delta-cycle settlement returns only the final stable state per `settle()` call.
+2. **Hazards & race conditions (current engine):** Zero-delay delta-cycle settlement returns only the final stable state per `settle()` call.
    * **Static/dynamic hazards (glitches)** are settled out and not visible in the Waveform drawer.
    * **Synchronous flip-flop races** are idealized away (zero clock skew / setup / hold skew).
    * **Unstable feedback loops** are caught by `MAX_DELTA_CYCLES = 256` and flagged as `Oscillation detected`.
@@ -62,7 +61,6 @@
 * **Optional Timing / Delay Mode (Hazards & Glitches):**
   * Add an optional per-gate nanosecond propagation delay queue (e.g., `10 ns` standard, `15 ns` `74HC`) and log intermediate transitions to the Waveform drawer so static-1/0 and dynamic hazards visibly spike on the graph.
 * **Truth Table `CLOCK` option:** *(Deferred / intentional for now)* — keep truth tables focused on `SWITCH`/`BUTTON` combinational inputs rather than sweeping `CLOCK` sources.
-* **Offset newly clicked palette components:** Automatically nudge click-added blocks by `+20/+20` when another block already sits at that exact spot so they don't stack invisibly.
 * **Multi-Bit Buses:** Bundle N wires with splitter/combiner blocks and width labels (`[3:0]`).
 * **Desktop Packaging (Tauri):** Wrap the existing Vite web app into a lightweight native Windows `.exe` with native file dialogs.
 

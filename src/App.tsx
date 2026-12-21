@@ -423,8 +423,22 @@ export function App() {
 
   const handleAddComponent = (type: ComponentType, worldPos?: Point) => {
     const def = COMPONENT_DEFS[type];
-    const x = worldPos ? worldPos.x : Math.round((240 - camera.x) / camera.zoom / 20) * 20;
-    const y = worldPos ? worldPos.y : Math.round((200 - camera.y) / camera.zoom / 20) * 20;
+    let x = worldPos ? worldPos.x : Math.round((240 - camera.x) / camera.zoom / 20) * 20;
+    let y = worldPos ? worldPos.y : Math.round((200 - camera.y) / camera.zoom / 20) * 20;
+
+    // Avoid stacking click-added components invisibly at the exact same spot
+    if (!worldPos) {
+      let attempts = 0;
+      while (
+        attempts < 20 &&
+        docRef.current.components.some((c) => c.x === x && c.y === y)
+      ) {
+        x += 20;
+        y += 20;
+        attempts++;
+      }
+    }
+
     const comp: ComponentInstance = {
       id: nextCompId(type),
       type,

@@ -79,6 +79,41 @@ function makeMultiInputGatePins(count: number): {
   return { widthUnits, heightUnits, pins };
 }
 
+function makeDipSwitchDef(
+  type: 'DIP_SW_4' | 'DIP_SW_8',
+  count: 4 | 8,
+): ComponentDefinition {
+  const heightUnits = count + 1;
+  const widthUnits = 4;
+  return {
+    type,
+    name: `${count}-bit DIP Switch`,
+    shortName: `DIP${count}`,
+    category: 'Sources',
+    library: 'shared',
+    description: `${count} independent toggle switches. Click any row directly on canvas to flip 0 / 1.`,
+    defaultProps: { label: `DIP${count}`, bits: Array.from({ length: count }, () => 0 as 0 | 1) },
+    getSize: () => ({ widthUnits, heightUnits }),
+    getPins: () =>
+      Array.from({ length: count }, (_, i) => ({
+        id: `s${i}`,
+        label: `S${i}`,
+        direction: 'output' as const,
+        side: 'right' as const,
+        gridX: widthUnits,
+        gridY: i + 1,
+      })),
+    evaluate: (_inputs, props) => {
+      const out: Record<string, LogicValue> = {};
+      const bits = props.bits ?? [];
+      for (let i = 0; i < count; i++) {
+        out[`s${i}`] = bits[i] === 1 ? 1 : 0;
+      }
+      return out;
+    },
+  };
+}
+
 function makeSingleInputGatePins(): {
   widthUnits: number;
   heightUnits: number;
@@ -154,6 +189,9 @@ export const COMPONENT_DEFS: Record<ComponentType, ComponentDefinition> = {
     ],
     evaluate: (_inputs, props) => ({ out: props.value === 1 ? 1 : 0 }),
   },
+
+  DIP_SW_4: makeDipSwitchDef('DIP_SW_4', 4),
+  DIP_SW_8: makeDipSwitchDef('DIP_SW_8', 8),
 
   CLOCK: {
     type: 'CLOCK',
@@ -692,6 +730,75 @@ export const COMPONENT_DEFS: Record<ComponentType, ComponentDefinition> = {
       { id: 'b1', label: 'B1', direction: 'input', side: 'left', gridX: 0, gridY: 3 },
       { id: 'b0', label: 'B0', direction: 'input', side: 'left', gridX: 0, gridY: 4 },
     ],
+    evaluate: () => ({}),
+  },
+
+  SEVEN_SEG_2: {
+    type: 'SEVEN_SEG_2',
+    name: 'Double 7-Segment',
+    shortName: '2×7SEG',
+    category: 'Outputs',
+    library: 'shared',
+    description: '2-digit hex 7-segment display (D1, D0) with bottom input pins (3=MSB … 0=LSB).',
+    defaultProps: { label: 'HEX2', color: '#22c55e' },
+    getSize: () => ({ widthUnits: 10, heightUnits: 6 }),
+    getPins: () => {
+      const pins: PinDef[] = [];
+      // Left digit (D1 = high nibble) at gridX 1..4, Right digit (D0 = low nibble) at gridX 6..9
+      const digits = [
+        { digit: 1, startX: 1 },
+        { digit: 0, startX: 6 },
+      ];
+      for (const { digit, startX } of digits) {
+        for (let i = 0; i < 4; i++) {
+          const bit = 3 - i;
+          pins.push({
+            id: `d${digit}_${bit}`,
+            label: `D${digit}.${bit}`,
+            direction: 'input',
+            side: 'bottom',
+            gridX: startX + i,
+            gridY: 6,
+          });
+        }
+      }
+      return pins;
+    },
+    evaluate: () => ({}),
+  },
+
+  SEVEN_SEG_4: {
+    type: 'SEVEN_SEG_4',
+    name: 'Quad 7-Segment',
+    shortName: '4×7SEG',
+    category: 'Outputs',
+    library: 'shared',
+    description: '4-digit hex 7-segment display (D3–D0) with bottom input pins (3=MSB … 0=LSB).',
+    defaultProps: { label: 'HEX4', color: '#22c55e' },
+    getSize: () => ({ widthUnits: 20, heightUnits: 6 }),
+    getPins: () => {
+      const pins: PinDef[] = [];
+      const digits = [
+        { digit: 3, startX: 1 },
+        { digit: 2, startX: 6 },
+        { digit: 1, startX: 11 },
+        { digit: 0, startX: 16 },
+      ];
+      for (const { digit, startX } of digits) {
+        for (let i = 0; i < 4; i++) {
+          const bit = 3 - i;
+          pins.push({
+            id: `d${digit}_${bit}`,
+            label: `D${digit}.${bit}`,
+            direction: 'input',
+            side: 'bottom',
+            gridX: startX + i,
+            gridY: 6,
+          });
+        }
+      }
+      return pins;
+    },
     evaluate: () => ({}),
   },
 

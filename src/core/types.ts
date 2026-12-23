@@ -47,10 +47,14 @@ export type ComponentType =
   | 'CONST_1'
   | 'SWITCH'
   | 'BUTTON'
+  | 'DIP_SW_4'
+  | 'DIP_SW_8'
   | 'CLOCK'
   | 'LED'
   | 'PROBE'
   | 'SEVEN_SEG'
+  | 'SEVEN_SEG_2'
+  | 'SEVEN_SEG_4'
   | 'AND'
   | 'OR'
   | 'NOT'
@@ -88,6 +92,8 @@ export interface ComponentProps {
   inputCount?: number;
   /** For SWITCH / BUTTON */
   value?: 0 | 1;
+  /** For DIP_SW_4 / DIP_SW_8 individual bit states */
+  bits?: Array<0 | 1>;
   /** For CLOCK frequency in Hz */
   frequency?: number;
   /** For LED color */

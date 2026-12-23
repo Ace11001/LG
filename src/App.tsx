@@ -519,6 +519,22 @@ export function App() {
     });
   }, []);
 
+  const handleToggleDipBit = useCallback((id: string, bitIndex: number) => {
+    setDoc((prev) => {
+      const next = cloneDoc(prev);
+      const comp = next.components.find((c) => c.id === id);
+      if (comp && (comp.type === 'DIP_SW_4' || comp.type === 'DIP_SW_8')) {
+        const count = comp.type === 'DIP_SW_4' ? 4 : 8;
+        const bits = comp.props.bits
+          ? [...comp.props.bits]
+          : Array.from({ length: count }, () => 0 as 0 | 1);
+        bits[bitIndex] = bits[bitIndex] === 1 ? 0 : 1;
+        comp.props.bits = bits;
+      }
+      return next;
+    });
+  }, []);
+
   const handleSetButton = useCallback((id: string, value: 0 | 1) => {
     setDoc((prev) => {
       const next = cloneDoc(prev);
@@ -1003,6 +1019,7 @@ export function App() {
               showGrid={showGrid}
               onMoveComponents={handleMoveComponents}
               onToggleSwitch={handleToggleSwitch}
+              onToggleDipBit={handleToggleDipBit}
               onSetButton={handleSetButton}
               onAddWire={handleAddWire}
               onUpdateWirePoints={handleUpdateWirePoints}
@@ -1069,6 +1086,29 @@ export function App() {
                 </div>
               )}
 
+              {(selectedComp.type === 'DIP_SW_4' || selectedComp.type === 'DIP_SW_8') && (
+                <div className="prop-field">
+                  <label>Switches (click to toggle)</label>
+                  <div className="dip-grid">
+                    {Array.from(
+                      { length: selectedComp.type === 'DIP_SW_4' ? 4 : 8 },
+                      (_, i) => {
+                        const isOn = selectedComp.props.bits?.[i] === 1;
+                        return (
+                          <button
+                            key={i}
+                            className={`freq-pill ${isOn ? 'active' : ''}`}
+                            onClick={() => handleToggleDipBit(selectedComp.id, i)}
+                          >
+                            S{i}: {isOn ? '1' : '0'}
+                          </button>
+                        );
+                      },
+                    )}
+                  </div>
+                </div>
+              )}
+
               {selectedComp.type === 'CLOCK' && (
                 <div className="prop-field">
                   <label>Frequency ({selectedComp.props.frequency ?? 1} Hz)</label>
@@ -1109,7 +1149,10 @@ export function App() {
                 </div>
               )}
 
-              {(selectedComp.type === 'LED' || selectedComp.type === 'SEVEN_SEG') && (
+              {(selectedComp.type === 'LED' ||
+                selectedComp.type === 'SEVEN_SEG' ||
+                selectedComp.type === 'SEVEN_SEG_2' ||
+                selectedComp.type === 'SEVEN_SEG_4') && (
                 <div className="prop-field">
                   <label>Display Color</label>
                   <div className="color-row">

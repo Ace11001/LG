@@ -399,6 +399,57 @@ function drawComponent(
     roundRectPath(ctx, -20, 8, 28, 4, 2);
     ctx.fillStyle = isOn ? '#22c55e' : '#334155';
     ctx.fill();
+  } else if (comp.type === 'DIP_SW_4' || comp.type === 'DIP_SW_8') {
+    const count = comp.type === 'DIP_SW_4' ? 4 : 8;
+    const bits = comp.props.bits ?? [];
+
+    // Classic red-accented DIP switch housing
+    ctx.fillStyle = '#1b1620';
+    ctx.fill();
+    ctx.lineWidth = isSelected ? 2.2 : 1.5;
+    ctx.strokeStyle = isSelected ? '#60a5fa' : isHovered ? '#9f1239' : '#7f1d1d';
+    ctx.stroke();
+
+    // Inner recessed dark channel
+    roundRectPath(ctx, bx + 4, by + 4, width - 8, height - 8, 4);
+    ctx.fillStyle = '#0f172a';
+    ctx.fill();
+
+    for (let i = 0; i < count; i++) {
+      const isOn = bits[i] === 1;
+      const ry = (i + 1) * GRID_SIZE - height / 2;
+
+      // Bit index label on the left
+      ctx.fillStyle = isOn ? '#4ade80' : '#64748b';
+      ctx.font = '700 9px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(i), bx + 13, ry + 0.5);
+
+      // Slide track
+      const trackX = bx + 22;
+      const trackW = 38;
+      const trackH = 12;
+      roundRectPath(ctx, trackX, ry - trackH / 2, trackW, trackH, 3);
+      ctx.fillStyle = isOn ? 'rgba(34, 197, 94, 0.22)' : '#1e293b';
+      ctx.fill();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = isOn ? '#22c55e' : '#334155';
+      ctx.stroke();
+
+      // Sliding actuator knob (left = 0, right = 1)
+      const knobW = 16;
+      const knobX = isOn ? trackX + trackW - knobW - 2 : trackX + 2;
+      roundRectPath(ctx, knobX, ry - (trackH - 4) / 2, knobW, trackH - 4, 2);
+      ctx.fillStyle = isOn ? '#4ade80' : '#cbd5e1';
+      ctx.fill();
+
+      // Output value indicator dot on the right edge
+      ctx.fillStyle = isOn ? '#86efac' : '#475569';
+      ctx.font = '700 8px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText(isOn ? '1' : '0', bx + width - 7, ry + 0.5);
+    }
   } else if (comp.type === 'CONST_0' || comp.type === 'CONST_1') {
     const isOne = comp.type === 'CONST_1';
     ctx.fillStyle = isOne ? '#122921' : '#131c31';
@@ -432,6 +483,56 @@ function drawComponent(
     const val = valid ? (b3 << 3) | (b2 << 2) | (b1 << 1) | b0 : -1;
     const segColor = comp.props.color ?? '#22c55e';
     drawSevenSegmentDigit(ctx, 14, 0, val, segColor);
+  } else if (comp.type === 'SEVEN_SEG_2' || comp.type === 'SEVEN_SEG_4') {
+    const digitCount = comp.type === 'SEVEN_SEG_2' ? 2 : 4;
+    const segColor = comp.props.color ?? '#22c55e';
+
+    ctx.fillStyle = '#0f172a';
+    ctx.fill();
+    ctx.lineWidth = isSelected ? 2.2 : 1.5;
+    ctx.strokeStyle = isSelected ? '#60a5fa' : isHovered ? '#64748b' : '#334155';
+    ctx.stroke();
+
+    for (let idx = 0; idx < digitCount; idx++) {
+      const digit = digitCount - 1 - idx; // MSB digit on the left
+      const startX = idx * 5 + 1;
+      const dcx = (startX + 1.5) * GRID_SIZE - width / 2;
+      const dcy = -12;
+
+      const b3 = snapshot.pinValues[pinKey(comp.id, `d${digit}_3`)] ?? 0;
+      const b2 = snapshot.pinValues[pinKey(comp.id, `d${digit}_2`)] ?? 0;
+      const b1 = snapshot.pinValues[pinKey(comp.id, `d${digit}_1`)] ?? 0;
+      const b0 = snapshot.pinValues[pinKey(comp.id, `d${digit}_0`)] ?? 0;
+
+      const valid =
+        (b3 === 0 || b3 === 1) &&
+        (b2 === 0 || b2 === 1) &&
+        (b1 === 0 || b1 === 1) &&
+        (b0 === 0 || b0 === 1);
+      const val = valid ? (b3 << 3) | (b2 << 2) | (b1 << 1) | b0 : -1;
+
+      drawSevenSegmentDigit(ctx, dcx, dcy, val, segColor);
+
+      // Subtle digit group label between bezel and bottom pins
+      ctx.fillStyle = '#64748b';
+      ctx.font = '700 8.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`D${digit}`, dcx, 31);
+
+      // Subtle vertical divider between digits
+      if (idx > 0) {
+        const divX = idx * 5 * GRID_SIZE - width / 2;
+        ctx.save();
+        ctx.strokeStyle = '#1e293b';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(divX, by + 10);
+        ctx.lineTo(divX, by + height - 8);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
   } else if (comp.type === 'CLOCK') {
     const outVal = snapshot.pinValues[pinKey(comp.id, 'out')] ?? 0;
     ctx.fillStyle = outVal === 1 ? '#122921' : '#131c31';
@@ -538,7 +639,9 @@ function drawComponent(
       comp.type === 'CONST_0' ||
       comp.type === 'CONST_1' ||
       comp.type === 'SWITCH' ||
-      comp.type === 'BUTTON'
+      comp.type === 'BUTTON' ||
+      comp.type === 'DIP_SW_4' ||
+      comp.type === 'DIP_SW_8'
     ) {
       continue;
     }
@@ -571,6 +674,15 @@ function drawComponent(
       ctx.textAlign = 'right';
       ctx.textBaseline = 'middle';
       ctx.fillText(pin.label, lx - 8, ly + 0.5);
+    } else if (pin.side === 'bottom') {
+      const shortLabel = pin.label.includes('.') ? pin.label.split('.')[1] : pin.label;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText(shortLabel, lx, ly - 8);
+    } else if (pin.side === 'top') {
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillText(pin.label, lx, ly + 8);
     }
   }
 

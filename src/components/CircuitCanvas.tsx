@@ -11,6 +11,7 @@ import type {
 import {
   COMPONENT_DEFS,
   getComponentBounds,
+  getComponentSizePx,
   getPinWorldPosition,
   getPinWorldSide,
 } from '../core/components';
@@ -36,6 +37,7 @@ interface CircuitCanvasProps {
   showGrid: boolean;
   onMoveComponents: (positions: Record<string, Point>, commitHistory: boolean) => void;
   onToggleSwitch: (id: string) => void;
+  onToggleDipBit: (id: string, bitIndex: number) => void;
   onSetButton: (id: string, value: 0 | 1) => void;
   onAddWire: (wire: Wire) => void;
   onUpdateWirePoints: (wireId: string, points: Point[], commitHistory: boolean) => void;
@@ -53,6 +55,7 @@ type InteractionMode =
       origins: Record<string, Point>;
       moved: boolean;
       clickedSwitchId?: string;
+      clickedDip?: { id: string; bitIndex: number };
       pressedButtonId?: string;
     }
   | {
@@ -92,6 +95,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   showGrid,
   onMoveComponents,
   onToggleSwitch,
+  onToggleDipBit,
   onSetButton,
   onAddWire,
   onUpdateWirePoints,
@@ -393,12 +397,32 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         if (c) origins[id] = { x: c.x, y: c.y };
       }
 
+      let clickedDip: { id: string; bitIndex: number } | undefined;
+      if ((comp.type === 'DIP_SW_4' || comp.type === 'DIP_SW_8') && !isShift) {
+        const count = comp.type === 'DIP_SW_4' ? 4 : 8;
+        const { width, height } = getComponentSizePx(comp);
+        const cx = comp.x + width / 2;
+        const cy = comp.y + height / 2;
+        const dx = world.x - cx;
+        const dy = world.y - cy;
+        let ly = dy;
+        if (comp.rotation === 90) ly = -dx;
+        else if (comp.rotation === 180) ly = -dy;
+        else if (comp.rotation === 270) ly = dx;
+        const localTopY = ly + height / 2;
+        const bitIndex = Math.round(localTopY / 20) - 1;
+        if (bitIndex >= 0 && bitIndex < count) {
+          clickedDip = { id: comp.id, bitIndex };
+        }
+      }
+
       setMode({
         kind: 'draggingComponents',
         startWorld: world,
         origins,
         moved: false,
         clickedSwitchId: comp.type === 'SWITCH' && !isShift ? comp.id : undefined,
+        clickedDip,
         pressedButtonId: comp.type === 'BUTTON' && !isShift ? comp.id : undefined,
       });
       return;
@@ -504,6 +528,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       }
       if (!mode.moved && mode.clickedSwitchId) {
         onToggleSwitch(mode.clickedSwitchId);
+      } else if (!mode.moved && mode.clickedDip) {
+        onToggleDipBit(mode.clickedDip.id, mode.clickedDip.bitIndex);
       } else if (mode.moved) {
         const finalPos: Record<string, Point> = {};
         for (const id of Object.keys(mode.origins)) {

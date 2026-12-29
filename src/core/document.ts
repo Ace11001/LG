@@ -28,6 +28,13 @@ function isValidComponent(raw: unknown): raw is ComponentInstance {
   if (typeof c.y !== 'number' || !Number.isFinite(c.y)) return false;
   if (typeof c.rotation !== 'number' || !VALID_ROTATIONS.has(c.rotation)) return false;
   if (!c.props || typeof c.props !== 'object') return false;
+  const props = c.props as Record<string, unknown>;
+  if (
+    props.delayNs !== undefined &&
+    (typeof props.delayNs !== 'number' || !Number.isFinite(props.delayNs) || props.delayNs < 0)
+  ) {
+    return false;
+  }
   return true;
 }
 

@@ -1,17 +1,29 @@
 import type {
   CircuitDocument,
+  ComponentInstance,
   LogicValue,
   NetSnapshot,
   Point,
+  SignalTransition,
   SubcircuitDef,
+  TimingSettleResult,
   Wire,
 } from './types';
 import { pinKey } from './types';
 import { COMPONENT_DEFS, getComponentPins, getPinWorldPosition } from './components';
 import { resolveNetValue } from './logic';
 import { isPointOnSegment } from './geometry';
+import {
+  getComponentDelayNs,
+  getOutputGateGroup,
+  isDelayConfigurable,
+  roundNs,
+  sampleGateDelayNs,
+} from './delays';
 
 const MAX_DELTA_CYCLES = 256;
+const MAX_TIMING_BATCHES = 1024;
+const MAX_TIMING_HORIZON_NS = 1000;
 
 class UnionFind {
   private parent = new Map<string, string>();
@@ -52,12 +64,47 @@ interface NetGraph {
   pinToNet: Map<string, string>;
   /** Maps wireId -> net root id */
   wireToNet: Map<string, string>;
+  /** Maps net root id -> list of all pinKeys on that net */
+  netPins: Map<string, string[]>;
   /** Maps net root id -> list of output pin references */
   netDrivers: Map<string, Array<{ componentId: string; pinId: string }>>;
   /** Maps net root id -> list of input pin references */
   netSinks: Map<string, Array<{ componentId: string; pinId: string }>>;
   /** Maps net root id -> list of wireIds */
   netWires: Map<string, string[]>;
+}
+
+/**
+ * Computes a structural topology signature for NetGraph caching.
+ * Excludes transient input/display properties (switch values, DIP bits, clock frequency,
+ * labels, LED colors, custom delayNs) so interactive flips & clock ticks hit the cache.
+ */
+function computeTopologyKey(
+  doc: CircuitDocument,
+  subcircuits?: Record<string, SubcircuitDef>,
+): string {
+  const parts: string[] = [];
+
+  for (const comp of doc.components) {
+    let entry = `C:${comp.id}:${comp.type}:${Math.round(comp.x)},${Math.round(comp.y)}:${comp.rotation}:${comp.props.inputCount ?? ''}:${comp.props.subcircuitId ?? ''}`;
+    if (comp.type === 'SUBCIRCUIT') {
+      const pins = getComponentPins(comp, subcircuits);
+      const pinSig = pins
+        .map((p) => `${p.id},${p.direction},${p.gridX},${p.gridY},${p.implicit ?? ''}`)
+        .join(';');
+      entry += `[${pinSig}]`;
+    }
+    parts.push(entry);
+  }
+
+  for (const wire of doc.wires) {
+    const pts = wire.points.map((p) => `${Math.round(p.x)},${Math.round(p.y)}`).join(';');
+    const s = `${wire.start.kind}:${wire.start.componentId ?? ''}:${wire.start.pinId ?? ''}`;
+    const e = `${wire.end.kind}:${wire.end.componentId ?? ''}:${wire.end.pinId ?? ''}`;
+    parts.push(`W:${wire.id}:${s}:${e}:${pts}`);
+  }
+
+  return parts.join('|');
 }
 
 /**
@@ -140,6 +187,7 @@ function buildNetGraph(
   // 4. Finalize maps
   const pinToNet = new Map<string, string>();
   const wireToNet = new Map<string, string>();
+  const netPins = new Map<string, string[]>();
   const netDrivers = new Map<string, Array<{ componentId: string; pinId: string }>>();
   const netSinks = new Map<string, Array<{ componentId: string; pinId: string }>>();
   const netWires = new Map<string, string[]>();
@@ -151,6 +199,11 @@ function buildNetGraph(
       const pk = pinKey(comp.id, pin.id);
       const root = uf.find(pinToNode.get(pk)!);
       pinToNet.set(pk, root);
+
+      const pList = netPins.get(root) ?? [];
+      pList.push(pk);
+      netPins.set(root, pList);
+
       if (pin.direction === 'output') {
         const list = netDrivers.get(root) ?? [];
         list.push({ componentId: comp.id, pinId: pin.id });
@@ -173,28 +226,90 @@ function buildNetGraph(
     netWires.set(root, list);
   }
 
-  return { pinToNet, wireToNet, netDrivers, netSinks, netWires };
+  return { pinToNet, wireToNet, netPins, netDrivers, netSinks, netWires };
+}
+
+export interface TimingSettleOptions {
+  /** Adds small random per-gate delay jitter (Lab 5b race conditions) */
+  raceVariance?: boolean;
+  /** Explicit starting timestamp in ns (defaults to virtual spacing from previous settle) */
+  startTimeNs?: number;
+  /** Settle instantly at t = 0 to establish a clean initial steady-state baseline */
+  initialBaseline?: boolean;
+  /** Optional custom RNG for deterministic tests */
+  rng?: () => number;
+  /** External SUB_IN values when simulating a subcircuit */
+  externalInputs?: Record<string, LogicValue>;
+  activeStack?: Set<string>;
+  subcircuitsOverride?: Record<string, SubcircuitDef>;
+}
+
+interface ScheduledOutputEvent {
+  compId: string;
+  pinId: string;
+  timeNs: number;
+  value: LogicValue;
 }
 
 /**
  * Pure TypeScript 4-state event-driven digital logic simulation engine.
- * Supports delta-cycle propagation, multi-driver contention detection,
- * high-Z floating nets, clocks, and oscillation loop guards.
+ * Supports:
+ *  - Cached NetGraph by structural topology
+ *  - Ideal (zero-delay) delta-cycle propagation
+ *  - Discrete-event nanosecond Timing simulation with per-gate delays, inertial
+ *    delay cancellation, and optional Race Variance jitter
+ *  - Multi-driver contention detection, high-Z floating nets, clocks, and oscillation guards
  */
 export class SimulationEngine {
   private internalState = new Map<string, Record<string, unknown>>();
   private outputValues = new Map<string, LogicValue>();
   private childEngines = new Map<string, SimulationEngine>();
   private lastChildSnapshots = new Map<string, NetSnapshot>();
+  private cachedTopologyKey: string | null = null;
+  private cachedGraph: NetGraph | null = null;
   private tickCount = 0;
+  private simTimeNs = 0;
+  private hasTimingBaseline = false;
 
-  /** Reset all internal component states (clocks, flip-flops, nested subcircuits, etc.) */
+  /** Diagnostic counter incremented whenever NetGraph is rebuilt (exposed for tests) */
+  public netGraphBuildCount = 0;
+
+  /** Reset all internal component states (clocks, flip-flops, nested subcircuits, timing clock) */
   reset(): void {
     this.internalState.clear();
     this.outputValues.clear();
     this.childEngines.clear();
     this.lastChildSnapshots.clear();
+    this.cachedTopologyKey = null;
+    this.cachedGraph = null;
     this.tickCount = 0;
+    this.simTimeNs = 0;
+    this.hasTimingBaseline = false;
+  }
+
+  /** Reset only the virtual nanosecond clock (e.g. when clearing Timing waveforms) */
+  resetTimingClock(): void {
+    this.simTimeNs = 0;
+    this.hasTimingBaseline = false;
+  }
+
+  getSimTimeNs(): number {
+    return this.simTimeNs;
+  }
+
+  private getNetGraph(
+    doc: CircuitDocument,
+    subcircuits?: Record<string, SubcircuitDef>,
+  ): NetGraph {
+    const key = computeTopologyKey(doc, subcircuits);
+    if (this.cachedGraph && this.cachedTopologyKey === key) {
+      return this.cachedGraph;
+    }
+    const graph = buildNetGraph(doc, subcircuits);
+    this.cachedTopologyKey = key;
+    this.cachedGraph = graph;
+    this.netGraphBuildCount++;
+    return graph;
   }
 
   /** Retrieves the last settled snapshot for a nested subcircuit instance path */
@@ -331,24 +446,76 @@ export class SimulationEngine {
     return state;
   }
 
-  /**
-   * Settle the circuit using event-driven delta cycles until no net changes
-   * or MAX_DELTA_CYCLES is hit (oscillation detected).
-   *
-   * When settling a subcircuit inside a parent instance, pass `externalInputs`
-   * (keyed by SUB_IN component ID) and `activeStack` for cycle detection.
-   */
-  settle(
-    doc: CircuitDocument,
+  private evaluateComponent(
+    comp: ComponentInstance,
+    graph: NetGraph,
+    netValues: Map<string, LogicValue>,
+    subcircuits: Record<string, SubcircuitDef>,
     externalInputs?: Record<string, LogicValue>,
     activeStack?: Set<string>,
-    subcircuitsOverride?: Record<string, SubcircuitDef>,
-  ): NetSnapshot {
-    const subcircuits = subcircuitsOverride ?? doc.subcircuits ?? {};
-    const graph = buildNetGraph(doc, subcircuits);
-    const compMap = new Map(doc.components.map((c) => [c.id, c]));
+  ): { outputs: Record<string, LogicValue>; childOscillating: boolean } {
+    const pins = getComponentPins(comp, subcircuits);
+    const inputs: Record<string, LogicValue> = {};
+    for (const pin of pins) {
+      if (pin.direction !== 'input') continue;
+      const net = graph.pinToNet.get(pinKey(comp.id, pin.id));
+      inputs[pin.id] = net ? (netValues.get(net) ?? 'Z') : 'Z';
+    }
 
-    // Prune stale internal states and child engines for removed components
+    if (comp.type === 'SUB_IN' && externalInputs) {
+      return {
+        outputs: { out: externalInputs[comp.id] ?? 'Z' },
+        childOscillating: false,
+      };
+    }
+
+    if (comp.type === 'SUBCIRCUIT') {
+      const subId = comp.props.subcircuitId;
+      const sub = subId ? subcircuits[subId] : undefined;
+      const stack = activeStack ?? new Set<string>();
+      if (!sub || stack.has(sub.id)) {
+        const outputs: Record<string, LogicValue> = {};
+        for (const pin of pins) {
+          if (pin.direction === 'output') outputs[pin.id] = 'X';
+        }
+        return { outputs, childOscillating: false };
+      }
+
+      let child = this.childEngines.get(comp.id);
+      if (!child) {
+        child = new SimulationEngine();
+        this.childEngines.set(comp.id, child);
+      }
+      const nextStack = new Set(stack);
+      nextStack.add(sub.id);
+      const childDoc: CircuitDocument = {
+        version: 1,
+        name: sub.name,
+        mode: sub.mode,
+        components: sub.components,
+        wires: sub.wires,
+        subcircuits,
+      };
+      const childSnap = child.settle(childDoc, inputs, nextStack, subcircuits);
+      this.lastChildSnapshots.set(comp.id, childSnap);
+
+      const outputs: Record<string, LogicValue> = {};
+      for (const pin of pins) {
+        if (pin.direction === 'output') {
+          outputs[pin.id] = childSnap.pinValues[pinKey(pin.id, 'in0')] ?? 'Z';
+        }
+      }
+      return { outputs, childOscillating: childSnap.oscillating };
+    }
+
+    const def = COMPONENT_DEFS[comp.type];
+    return {
+      outputs: def.evaluate(inputs, comp.props, this.getInternalState(comp.id)),
+      childOscillating: false,
+    };
+  }
+
+  private pruneStaleComponents(compMap: Map<string, ComponentInstance>): void {
     for (const id of Array.from(this.internalState.keys())) {
       if (!compMap.has(id)) {
         this.internalState.delete(id);
@@ -360,6 +527,66 @@ export class SimulationEngine {
         this.lastChildSnapshots.delete(id);
       }
     }
+    for (const pk of Array.from(this.outputValues.keys())) {
+      const sep = pk.indexOf(':');
+      const compId = sep >= 0 ? pk.slice(0, sep) : pk;
+      if (!compMap.has(compId)) {
+        this.outputValues.delete(pk);
+      }
+    }
+  }
+
+  private buildSnapshot(
+    doc: CircuitDocument,
+    graph: NetGraph,
+    netValues: Map<string, LogicValue>,
+    contentionNets: Set<string>,
+    subcircuits: Record<string, SubcircuitDef>,
+    oscillating: boolean,
+  ): NetSnapshot {
+    const pinValues: Record<string, LogicValue> = {};
+    for (const [pk, net] of graph.pinToNet.entries()) {
+      pinValues[pk] = netValues.get(net) ?? 'Z';
+    }
+    // Expose implicit internal power pins (VCC = 1, GND = 0)
+    for (const comp of doc.components) {
+      for (const pin of getComponentPins(comp, subcircuits)) {
+        if (pin.implicit === 'vcc') pinValues[pinKey(comp.id, pin.id)] = 1;
+        else if (pin.implicit === 'gnd') pinValues[pinKey(comp.id, pin.id)] = 0;
+      }
+    }
+
+    const wireValues: Record<string, LogicValue> = {};
+    const contentionWires = new Set<string>();
+    for (const [wireId, net] of graph.wireToNet.entries()) {
+      wireValues[wireId] = netValues.get(net) ?? 'Z';
+      if (contentionNets.has(net)) contentionWires.add(wireId);
+    }
+
+    return {
+      pinValues,
+      wireValues,
+      contentionWires,
+      tickCount: this.tickCount,
+      oscillating,
+    };
+  }
+
+  /**
+   * Settle the circuit using zero-delay event-driven delta cycles (Ideal mode)
+   * until no net changes or MAX_DELTA_CYCLES is hit (oscillation detected).
+   */
+  settle(
+    doc: CircuitDocument,
+    externalInputs?: Record<string, LogicValue>,
+    activeStack?: Set<string>,
+    subcircuitsOverride?: Record<string, SubcircuitDef>,
+  ): NetSnapshot {
+    const subcircuits = subcircuitsOverride ?? doc.subcircuits ?? {};
+    const graph = this.getNetGraph(doc, subcircuits);
+    const compMap = new Map(doc.components.map((c) => [c.id, c]));
+
+    this.pruneStaleComponents(compMap);
 
     const netValues = new Map<string, LogicValue>();
     const contentionNets = new Set<string>();
@@ -402,61 +629,15 @@ export class SimulationEngine {
         const comp = compMap.get(compId);
         if (!comp) continue;
         const pins = getComponentPins(comp, subcircuits);
-
-        const inputs: Record<string, LogicValue> = {};
-        for (const pin of pins) {
-          if (pin.direction !== 'input') continue;
-          const net = graph.pinToNet.get(pinKey(comp.id, pin.id));
-          inputs[pin.id] = net ? (netValues.get(net) ?? 'Z') : 'Z';
-        }
-
-        let nextOutputs: Record<string, LogicValue>;
-        if (comp.type === 'SUB_IN' && externalInputs) {
-          nextOutputs = { out: externalInputs[comp.id] ?? 'Z' };
-        } else if (comp.type === 'SUBCIRCUIT') {
-          const subId = comp.props.subcircuitId;
-          const sub = subId ? subcircuits[subId] : undefined;
-          const stack = activeStack ?? new Set<string>();
-          if (!sub || stack.has(sub.id)) {
-            nextOutputs = {};
-            for (const pin of pins) {
-              if (pin.direction === 'output') nextOutputs[pin.id] = 'X';
-            }
-          } else {
-            let child = this.childEngines.get(comp.id);
-            if (!child) {
-              child = new SimulationEngine();
-              this.childEngines.set(comp.id, child);
-            }
-            const nextStack = new Set(stack);
-            nextStack.add(sub.id);
-            const childDoc: CircuitDocument = {
-              version: 1,
-              name: sub.name,
-              mode: sub.mode,
-              components: sub.components,
-              wires: sub.wires,
-              subcircuits,
-            };
-            const childSnap = child.settle(childDoc, inputs, nextStack, subcircuits);
-            this.lastChildSnapshots.set(comp.id, childSnap);
-            if (childSnap.oscillating) oscillating = true;
-
-            nextOutputs = {};
-            for (const pin of pins) {
-              if (pin.direction === 'output') {
-                nextOutputs[pin.id] = childSnap.pinValues[pinKey(pin.id, 'in0')] ?? 'Z';
-              }
-            }
-          }
-        } else {
-          const def = COMPONENT_DEFS[comp.type];
-          nextOutputs = def.evaluate(
-            inputs,
-            comp.props,
-            this.getInternalState(comp.id),
-          );
-        }
+        const { outputs: nextOutputs, childOscillating } = this.evaluateComponent(
+          comp,
+          graph,
+          netValues,
+          subcircuits,
+          externalInputs,
+          activeStack,
+        );
+        if (childOscillating) oscillating = true;
 
         for (const pin of pins) {
           if (pin.direction !== 'output') continue;
@@ -492,31 +673,352 @@ export class SimulationEngine {
       }
     }
 
-    // Build snapshot
-    const pinValues: Record<string, LogicValue> = {};
-    for (const [pk, net] of graph.pinToNet.entries()) {
-      pinValues[pk] = netValues.get(net) ?? 'Z';
+    return this.buildSnapshot(
+      doc,
+      graph,
+      netValues,
+      contentionNets,
+      subcircuits,
+      oscillating,
+    );
+  }
+
+  /**
+   * Discrete-event nanosecond propagation delay simulator (Timing mode).
+   * - Uses realistic per-type delays (and optional ComponentProps.delayNs overrides).
+   * - Schedules multi-gate DIP outputs independently per gate/unit.
+   * - Implements inertial delay cancellation (pulses shorter than t_pd cancel pending output events).
+   * - Supports optional Race Variance jitter to break symmetric latches (Lab 5b).
+   * - Advances virtual nanosecond spacing cleanly only when signal changes actually occur.
+   */
+  settleTiming(
+    doc: CircuitDocument,
+    options: TimingSettleOptions = {},
+  ): TimingSettleResult {
+    const subcircuits = options.subcircuitsOverride ?? doc.subcircuits ?? {};
+
+    // First settle in Timing mode (or explicit baseline): establish steady-state at t = 0
+    if (options.initialBaseline || !this.hasTimingBaseline) {
+      const snap = this.settle(
+        doc,
+        options.externalInputs,
+        options.activeStack,
+        subcircuits,
+      );
+      this.simTimeNs = 0;
+      this.hasTimingBaseline = true;
+
+      const pinTransitions: Record<string, SignalTransition[]> = {};
+      for (const [pk, val] of Object.entries(snap.pinValues)) {
+        pinTransitions[pk] = [{ timeNs: 0, value: val }];
+      }
+      const wireTransitions: Record<string, SignalTransition[]> = {};
+      for (const [wid, val] of Object.entries(snap.wireValues)) {
+        wireTransitions[wid] = [{ timeNs: 0, value: val }];
+      }
+      return {
+        snapshot: snap,
+        startTimeNs: 0,
+        endTimeNs: 0,
+        pinTransitions,
+        wireTransitions,
+        oscillating: snap.oscillating,
+      };
     }
-    // Expose implicit internal power pins (VCC = 1, GND = 0)
+
+    const raceVariance = Boolean(options.raceVariance);
+    const rng = options.rng ?? Math.random;
+    const graph = this.getNetGraph(doc, subcircuits);
+    const compMap = new Map(doc.components.map((c) => [c.id, c]));
+
+    this.pruneStaleComponents(compMap);
+
+    const tStart =
+      options.startTimeNs !== undefined
+        ? roundNs(options.startTimeNs)
+        : this.simTimeNs === 0
+          ? 100
+          : Math.ceil((this.simTimeNs + 60) / 50) * 50;
+
+    // Initialize net values from committed outputValues right before tStart
+    const netValues = new Map<string, LogicValue>();
+    const contentionNets = new Set<string>();
+    const allNets = new Set<string>();
+    for (const r of graph.pinToNet.values()) allNets.add(r);
+    for (const r of graph.wireToNet.values()) allNets.add(r);
+
+    for (const net of allNets) {
+      const drivers = graph.netDrivers.get(net) ?? [];
+      const driverVals = drivers.map(
+        (d) => this.outputValues.get(pinKey(d.componentId, d.pinId)) ?? 'Z',
+      );
+      const resolved = resolveNetValue(driverVals);
+      netValues.set(net, resolved.value);
+      if (resolved.contention) contentionNets.add(net);
+    }
+
+    const pinTransitions: Record<string, SignalTransition[]> = {};
+    const wireTransitions: Record<string, SignalTransition[]> = {};
+
+    const recordNetTransition = (net: string, timeNs: number, value: LogicValue) => {
+      const t = roundNs(timeNs);
+      const pins = graph.netPins.get(net) ?? [];
+      for (const pk of pins) {
+        const list = pinTransitions[pk] ?? (pinTransitions[pk] = []);
+        const last = list[list.length - 1];
+        if (last && Math.abs(last.timeNs - t) < 1e-6) {
+          last.value = value;
+        } else if (!last || last.value !== value) {
+          list.push({ timeNs: t, value });
+        }
+      }
+      const wires = graph.netWires.get(net) ?? [];
+      for (const wid of wires) {
+        const list = wireTransitions[wid] ?? (wireTransitions[wid] = []);
+        const last = list[list.length - 1];
+        if (last && Math.abs(last.timeNs - t) < 1e-6) {
+          last.value = value;
+        } else if (!last || last.value !== value) {
+          list.push({ timeNs: t, value });
+        }
+      }
+    };
+
+    const pendingByPin = new Map<string, ScheduledOutputEvent>();
+    let oscillating = false;
+    let hadActivity = false;
+
+    const scheduleComponentOutputs = (
+      comp: ComponentInstance,
+      tNow: number,
+    ): Set<string> => {
+      const immediateDirtyNets = new Set<string>();
+      const pins = getComponentPins(comp, subcircuits);
+      const { outputs: nextOutputs, childOscillating } = this.evaluateComponent(
+        comp,
+        graph,
+        netValues,
+        subcircuits,
+        options.externalInputs,
+        options.activeStack,
+      );
+      if (childOscillating) oscillating = true;
+
+      const baseDelay = getComponentDelayNs(comp);
+      const groupDelayCache = new Map<string, number>();
+
+      for (const pin of pins) {
+        if (pin.direction !== 'output') continue;
+        const pk = pinKey(comp.id, pin.id);
+        const committed = this.outputValues.get(pk);
+        const target: LogicValue = nextOutputs[pin.id] ?? 'Z';
+        const existing = pendingByPin.get(pk);
+
+        if (committed === target) {
+          // Inertial delay cancellation: input returned before propagation completed
+          if (existing) {
+            pendingByPin.delete(pk);
+          }
+          continue;
+        }
+
+        // Zero-delay source / 0-ns configured gate commits immediately at tNow
+        if (baseDelay <= 0) {
+          pendingByPin.delete(pk);
+          this.outputValues.set(pk, target);
+          hadActivity = true;
+          const net = graph.pinToNet.get(pk);
+          if (net) immediateDirtyNets.add(net);
+          continue;
+        }
+
+        // Already scheduled to reach the exact same target value -> keep earlier arrival time
+        if (existing && existing.value === target) {
+          continue;
+        }
+
+        const group = getOutputGateGroup(comp.type, pin.id);
+        let delay = groupDelayCache.get(group);
+        if (delay === undefined) {
+          delay = sampleGateDelayNs(baseDelay, raceVariance, rng);
+          groupDelayCache.set(group, delay);
+        }
+
+        pendingByPin.set(pk, {
+          compId: comp.id,
+          pinId: pin.id,
+          timeNs: roundNs(tNow + delay),
+          value: target,
+        });
+        hadActivity = true;
+      }
+
+      return immediateDirtyNets;
+    };
+
+    const resolveNetsAndCollectSinks = (
+      dirtyNets: Set<string>,
+      tNow: number,
+    ): Set<string> => {
+      const affectedComps = new Set<string>();
+      for (const net of dirtyNets) {
+        const drivers = graph.netDrivers.get(net) ?? [];
+        const driverVals = drivers.map(
+          (d) => this.outputValues.get(pinKey(d.componentId, d.pinId)) ?? 'Z',
+        );
+        const resolved = resolveNetValue(driverVals);
+        const prevVal = netValues.get(net);
+
+        if (resolved.contention) contentionNets.add(net);
+        else contentionNets.delete(net);
+
+        if (prevVal !== resolved.value) {
+          netValues.set(net, resolved.value);
+          recordNetTransition(net, tNow, resolved.value);
+          hadActivity = true;
+          const sinks = graph.netSinks.get(net) ?? [];
+          for (const sink of sinks) {
+            affectedComps.add(sink.componentId);
+          }
+        }
+      }
+      return affectedComps;
+    };
+
+    // Phase 1 at tStart: evaluate ideal sources (switches, clocks, DIPs, constants, SUB_IN) first
+    const sourceDirty = new Set<string>();
     for (const comp of doc.components) {
-      for (const pin of getComponentPins(comp, subcircuits)) {
-        if (pin.implicit === 'vcc') pinValues[pinKey(comp.id, pin.id)] = 1;
-        else if (pin.implicit === 'gnd') pinValues[pinKey(comp.id, pin.id)] = 0;
+      if (!isDelayConfigurable(comp.type)) {
+        const dirty = scheduleComponentOutputs(comp, tStart);
+        for (const n of dirty) sourceDirty.add(n);
+      }
+    }
+    resolveNetsAndCollectSinks(sourceDirty, tStart);
+
+    // Phase 2 at tStart: evaluate all logic/sequential components (catches changed inputs & live edits)
+    let zeroCascade = new Set<string>();
+    for (const comp of doc.components) {
+      if (isDelayConfigurable(comp.type)) {
+        const dirty = scheduleComponentOutputs(comp, tStart);
+        for (const n of dirty) zeroCascade.add(n);
+      }
+    }
+    // Resolve any 0-ns user-overridden gates that fired at tStart
+    let initDelta = 0;
+    while (zeroCascade.size > 0 && initDelta < 64) {
+      initDelta++;
+      const sinks = resolveNetsAndCollectSinks(zeroCascade, tStart);
+      zeroCascade = new Set<string>();
+      for (const cid of sinks) {
+        const c = compMap.get(cid);
+        if (!c) continue;
+        const dirty = scheduleComponentOutputs(c, tStart);
+        for (const n of dirty) zeroCascade.add(n);
       }
     }
 
-    const wireValues: Record<string, LogicValue> = {};
-    const contentionWires = new Set<string>();
-    for (const [wireId, net] of graph.wireToNet.entries()) {
-      wireValues[wireId] = netValues.get(net) ?? 'Z';
-      if (contentionNets.has(net)) contentionWires.add(wireId);
+    // If nothing changed electrically (e.g. user moved a block or edited a label), don't advance virtual time
+    if (!hadActivity && pendingByPin.size === 0) {
+      const snap = this.buildSnapshot(
+        doc,
+        graph,
+        netValues,
+        contentionNets,
+        subcircuits,
+        oscillating,
+      );
+      return {
+        snapshot: snap,
+        startTimeNs: this.simTimeNs,
+        endTimeNs: this.simTimeNs,
+        pinTransitions,
+        wireTransitions,
+        oscillating,
+      };
     }
 
+    // Phase 3: Discrete-event priority loop ordered by earliest scheduled timestamp
+    let tNow = tStart;
+    let batches = 0;
+
+    while (pendingByPin.size > 0) {
+      if (batches >= MAX_TIMING_BATCHES) {
+        oscillating = true;
+        break;
+      }
+
+      // Find earliest scheduled event timestamp
+      let minTime = Infinity;
+      for (const ev of pendingByPin.values()) {
+        if (ev.timeNs < minTime) minTime = ev.timeNs;
+      }
+
+      if (minTime - tStart > MAX_TIMING_HORIZON_NS) {
+        oscillating = true;
+        break;
+      }
+
+      batches++;
+      this.tickCount++;
+      tNow = roundNs(minTime);
+
+      // Pop all simultaneous events at tNow (within 1e-4 ns tolerance)
+      const dueEvents: ScheduledOutputEvent[] = [];
+      for (const [pk, ev] of pendingByPin.entries()) {
+        if (ev.timeNs <= tNow + 1e-4) {
+          dueEvents.push(ev);
+          pendingByPin.delete(pk);
+        }
+      }
+
+      // Commit all simultaneous driver changes
+      const dirtyNets = new Set<string>();
+      for (const ev of dueEvents) {
+        const pk = pinKey(ev.compId, ev.pinId);
+        if (this.outputValues.get(pk) !== ev.value) {
+          this.outputValues.set(pk, ev.value);
+          const net = graph.pinToNet.get(pk);
+          if (net) dirtyNets.add(net);
+        }
+      }
+
+      // Resolve dirty nets and wake sink components (including 0-ns delta cascades at tNow)
+      let sinks = resolveNetsAndCollectSinks(dirtyNets, tNow);
+      let deltaGuard = 0;
+      while (sinks.size > 0 && deltaGuard < 64) {
+        deltaGuard++;
+        const nextDirty = new Set<string>();
+        for (const compId of sinks) {
+          const comp = compMap.get(compId);
+          if (!comp) continue;
+          const immediate = scheduleComponentOutputs(comp, tNow);
+          for (const n of immediate) nextDirty.add(n);
+        }
+        sinks = nextDirty.size > 0 ? resolveNetsAndCollectSinks(nextDirty, tNow) : new Set();
+      }
+      if (deltaGuard >= 64) {
+        oscillating = true;
+        break;
+      }
+    }
+
+    this.simTimeNs = Math.max(tStart, tNow);
+
+    const snapshot = this.buildSnapshot(
+      doc,
+      graph,
+      netValues,
+      contentionNets,
+      subcircuits,
+      oscillating,
+    );
+
     return {
-      pinValues,
-      wireValues,
-      contentionWires,
-      tickCount: this.tickCount,
+      snapshot,
+      startTimeNs: tStart,
+      endTimeNs: this.simTimeNs,
+      pinTransitions,
+      wireTransitions,
       oscillating,
     };
   }

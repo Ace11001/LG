@@ -75,6 +75,11 @@
 ---
 
 ## Active Roadmap (FE Digitalne strukture Alignment)
+* **M4.1 — Export & BOM Refinements *(Post-Testing Feedback — Revisit Later)*:**
+  * **Minimal diagram-first layout:** Drop the padded header title block and redundant `n parts · m wires` metadata from exported schematics by default — keep exports tightly cropped to the schematic itself.
+  * **Bus-style inputs & outputs:** Draw inputs and outputs as clean vertical/horizontal **buses** (matching FE lab schematics) rather than individual scattered boxed components.
+  * **Multi-part lab chip tally (BOM):** Lab reports only need a **74HC chip-only count** aggregated across all parts of a lab (e.g., Part 1: `2×08, 1×04`; Part 2: `1×04, 1×151`; Part 3: `1×138` → total tally: `2×08, 2×04, 1×151, 1×138`), rather than per-schematic tables listing switches, LEDs, and wires.
+  * **Further timing test circuits:** Build and verify additional timing test circuits (e.g., static-0/1 hazards, consensus-term fixes, Lab 5b gated SR latch races) after reviewing course material.
 * **M5 — Refactor, Desktop-Tool UI Overhaul & Tauri Packaging:**
   * Split monolithic `src/App.tsx` into focused UI components and hooks.
   * **UI/UX Visual Overhaul *(intentionally deferred until M5)*:** Transition from the current dark webapp/gradient style to a crisp, flat, utilitarian desktop EDA/CAD aesthetic (with Light & Dark themes).

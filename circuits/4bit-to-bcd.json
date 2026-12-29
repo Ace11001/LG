@@ -1,0 +1,1637 @@
+{
+  "version": 1,
+  "name": "4-Bit Binary to BCD",
+  "mode": "standard",
+  "subcircuits": {
+    "sub_add3": {
+      "id": "sub_add3",
+      "name": "Add-3 (Dabble)",
+      "shortName": "ADD3",
+      "mode": "standard",
+      "description": "Double Dabble cell: outputs A+3 if A >= 5, else A.",
+      "components": [
+        {
+          "id": "d3_a3",
+          "type": "SUB_IN",
+          "x": 40,
+          "y": 60,
+          "rotation": 0,
+          "props": {
+            "label": "A3",
+            "value": 0
+          }
+        },
+        {
+          "id": "d3_a2",
+          "type": "SUB_IN",
+          "x": 40,
+          "y": 120,
+          "rotation": 0,
+          "props": {
+            "label": "A2",
+            "value": 0
+          }
+        },
+        {
+          "id": "d3_a1",
+          "type": "SUB_IN",
+          "x": 40,
+          "y": 180,
+          "rotation": 0,
+          "props": {
+            "label": "A1",
+            "value": 0
+          }
+        },
+        {
+          "id": "d3_a0",
+          "type": "SUB_IN",
+          "x": 40,
+          "y": 240,
+          "rotation": 0,
+          "props": {
+            "label": "A0",
+            "value": 0
+          }
+        },
+        {
+          "id": "d3_or10",
+          "type": "OR",
+          "x": 180,
+          "y": 180,
+          "rotation": 0,
+          "props": {
+            "inputCount": 2,
+            "label": "A1|A0"
+          }
+        },
+        {
+          "id": "d3_and2",
+          "type": "AND",
+          "x": 300,
+          "y": 120,
+          "rotation": 0,
+          "props": {
+            "inputCount": 2,
+            "label": "A2&.."
+          }
+        },
+        {
+          "id": "d3_ge5",
+          "type": "OR",
+          "x": 420,
+          "y": 60,
+          "rotation": 0,
+          "props": {
+            "inputCount": 2,
+            "label": ">=5"
+          }
+        },
+        {
+          "id": "d3_ha0",
+          "type": "HALF_ADDER",
+          "x": 560,
+          "y": 300,
+          "rotation": 0,
+          "props": {
+            "label": "bit0"
+          }
+        },
+        {
+          "id": "d3_fa1",
+          "type": "FULL_ADDER",
+          "x": 560,
+          "y": 160,
+          "rotation": 0,
+          "props": {
+            "label": "bit1"
+          }
+        },
+        {
+          "id": "d3_fa2",
+          "type": "FULL_ADDER",
+          "x": 740,
+          "y": 40,
+          "rotation": 0,
+          "props": {
+            "label": "bit2"
+          }
+        },
+        {
+          "id": "d3_x3",
+          "type": "XOR",
+          "x": 900,
+          "y": 20,
+          "rotation": 0,
+          "props": {
+            "inputCount": 2,
+            "label": "bit3"
+          }
+        },
+        {
+          "id": "d3_c0",
+          "type": "CONST_0",
+          "x": 560,
+          "y": 0,
+          "rotation": 0,
+          "props": {}
+        },
+        {
+          "id": "d3_s3",
+          "type": "SUB_OUT",
+          "x": 1060,
+          "y": 40,
+          "rotation": 0,
+          "props": {
+            "label": "S3"
+          }
+        },
+        {
+          "id": "d3_s2",
+          "type": "SUB_OUT",
+          "x": 1060,
+          "y": 120,
+          "rotation": 0,
+          "props": {
+            "label": "S2"
+          }
+        },
+        {
+          "id": "d3_s1",
+          "type": "SUB_OUT",
+          "x": 1060,
+          "y": 220,
+          "rotation": 0,
+          "props": {
+            "label": "S1"
+          }
+        },
+        {
+          "id": "d3_s0",
+          "type": "SUB_OUT",
+          "x": 1060,
+          "y": 300,
+          "rotation": 0,
+          "props": {
+            "label": "S0"
+          }
+        }
+      ],
+      "wires": [
+        {
+          "id": "d3_w1",
+          "points": [
+            {
+              "x": 100,
+              "y": 200
+            },
+            {
+              "x": 180,
+              "y": 200
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "d3_a1",
+            "pinId": "out"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "d3_or10",
+            "pinId": "in0"
+          }
+        },
+        {
+          "id": "d3_w2",
+          "points": [
+            {
+              "x": 100,
+              "y": 260
+            },
+            {
+              "x": 140,
+              "y": 260
+            },
+            {
+              "x": 140,
+              "y": 220
+            },
+            {
+              "x": 180,
+              "y": 220
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "d3_a0",
+            "pinId": "out"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "d3_or10",
+            "pinId": "in1"
+          }
+        },
+        {
+          "id": "d3_w3",
+          "points": [
+            {
+              "x": 100,
+              "y": 140
+            },
+            {
+              "x": 300,
+              "y": 140
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "d3_a2",
+            "pinId": "out"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "d3_and2",
+            "pinId": "in0"
+          }
+        },
+        {
+          "id": "d3_w4",
+          "points": [
+            {
+              "x": 260,
+              "y": 220
+            },
+            {
+              "x": 280,
+              "y": 220
+            },
+            {
+              "x": 280,
+              "y": 160
+            },
+            {
+              "x": 300,
+              "y": 160
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "d3_or10",
+            "pinId": "out"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "d3_and2",
+            "pinId": "in1"
+          }
+        },
+        {
+          "id": "d3_w5",
+          "points": [
+            {
+              "x": 100,
+              "y": 80
+            },
+            {
+              "x": 420,
+              "y": 80
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "d3_a3",
+            "pinId": "out"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "d3_ge5",
+            "pinId": "in0"
+          }
+        },
+        {
+          "id": "d3_w6",
+          "points": [
+            {
+              "x": 380,
+              "y": 160
+            },
+            {
+              "x": 400,
+              "y": 160
+            },
+            {
+              "x": 400,
+              "y": 100
+            },
+            {
+              "x": 420,
+              "y": 100
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "d3_and2",
+            "pinId": "out"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "d3_ge5",
+            "pinId": "in1"
+          }
+        },
+        {
+          "id": "d3_w7",
+          "points": [
+            {
+              "x": 100,
+              "y": 260
+            },
+            {
+              "x": 460,
+              "y": 260
+            },
+            {
+              "x": 460,
+              "y": 320
+            },
+            {
+              "x": 560,
+              "y": 320
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "d3_a0",
+            "pinId": "out"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "d3_ha0",
+            "pinId": "a"
+          }
+        },
+        {
+          "id": "d3_w8",
+          "points": [
+            {
+              "x": 500,
+              "y": 100
+            },
+            {
+              "x": 530,
+              "y": 100
+            },
+            {
+              "x": 530,
+              "y": 360
+            },
+            {
+              "x": 560,
+              "y": 360
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "d3_ge5",
+            "pinId": "out"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "d3_ha0",
+            "pinId": "b"
+          }
+        },
+        {
+          "id": "d3_w9",
+          "points": [
+            {
+              "x": 100,
+              "y": 200
+            },
+            {
+              "x": 470,
+              "y": 200
+            },
+            {
+              "x": 470,
+              "y": 180
+            },
+            {
+              "x": 560,
+              "y": 180
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "d3_a1",
+            "pinId": "out"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "d3_fa1",
+            "pinId": "a"
+          }
+        },
+        {
+          "id": "d3_w10",
+          "points": [
+            {
+              "x": 500,
+              "y": 100
+            },
+            {
+              "x": 540,
+              "y": 100
+            },
+            {
+              "x": 540,
+              "y": 220
+            },
+            {
+              "x": 560,
+              "y": 220
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "d3_ge5",
+            "pinId": "out"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "d3_fa1",
+            "pinId": "b"
+          }
+        },
+        {
+          "id": "d3_w11",
+          "points": [
+            {
+              "x": 660,
+              "y": 360
+            },
+            {
+              "x": 680,
+              "y": 360
+            },
+            {
+              "x": 680,
+              "y": 400
+            },
+            {
+              "x": 520,
+              "y": 400
+            },
+            {
+              "x": 520,
+              "y": 260
+            },
+            {
+              "x": 560,
+              "y": 260
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "d3_ha0",
+            "pinId": "c"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "d3_fa1",
+            "pinId": "cin"
+          }
+        },
+        {
+          "id": "d3_w12",
+          "points": [
+            {
+              "x": 100,
+              "y": 140
+            },
+            {
+              "x": 680,
+              "y": 140
+            },
+            {
+              "x": 680,
+              "y": 60
+            },
+            {
+              "x": 740,
+              "y": 60
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "d3_a2",
+            "pinId": "out"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "d3_fa2",
+            "pinId": "a"
+          }
+        },
+        {
+          "id": "d3_w13",
+          "points": [
+            {
+              "x": 620,
+              "y": 20
+            },
+            {
+              "x": 700,
+              "y": 20
+            },
+            {
+              "x": 700,
+              "y": 100
+            },
+            {
+              "x": 740,
+              "y": 100
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "d3_c0",
+            "pinId": "out"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "d3_fa2",
+            "pinId": "b"
+          }
+        },
+        {
+          "id": "d3_w14",
+          "points": [
+            {
+              "x": 660,
+              "y": 240
+            },
+            {
+              "x": 720,
+              "y": 240
+            },
+            {
+              "x": 720,
+              "y": 140
+            },
+            {
+              "x": 740,
+              "y": 140
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "d3_fa1",
+            "pinId": "cout"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "d3_fa2",
+            "pinId": "cin"
+          }
+        },
+        {
+          "id": "d3_w15",
+          "points": [
+            {
+              "x": 100,
+              "y": 80
+            },
+            {
+              "x": 380,
+              "y": 80
+            },
+            {
+              "x": 380,
+              "y": -20
+            },
+            {
+              "x": 860,
+              "y": -20
+            },
+            {
+              "x": 860,
+              "y": 40
+            },
+            {
+              "x": 900,
+              "y": 40
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "d3_a3",
+            "pinId": "out"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "d3_x3",
+            "pinId": "in0"
+          }
+        },
+        {
+          "id": "d3_w16",
+          "points": [
+            {
+              "x": 840,
+              "y": 120
+            },
+            {
+              "x": 880,
+              "y": 120
+            },
+            {
+              "x": 880,
+              "y": 60
+            },
+            {
+              "x": 900,
+              "y": 60
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "d3_fa2",
+            "pinId": "cout"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "d3_x3",
+            "pinId": "in1"
+          }
+        },
+        {
+          "id": "d3_w17",
+          "points": [
+            {
+              "x": 980,
+              "y": 60
+            },
+            {
+              "x": 1060,
+              "y": 60
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "d3_x3",
+            "pinId": "out"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "d3_s3",
+            "pinId": "in0"
+          }
+        },
+        {
+          "id": "d3_w18",
+          "points": [
+            {
+              "x": 840,
+              "y": 80
+            },
+            {
+              "x": 1010,
+              "y": 80
+            },
+            {
+              "x": 1010,
+              "y": 140
+            },
+            {
+              "x": 1060,
+              "y": 140
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "d3_fa2",
+            "pinId": "s"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "d3_s2",
+            "pinId": "in0"
+          }
+        },
+        {
+          "id": "d3_w19",
+          "points": [
+            {
+              "x": 660,
+              "y": 200
+            },
+            {
+              "x": 1000,
+              "y": 200
+            },
+            {
+              "x": 1000,
+              "y": 240
+            },
+            {
+              "x": 1060,
+              "y": 240
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "d3_fa1",
+            "pinId": "s"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "d3_s1",
+            "pinId": "in0"
+          }
+        },
+        {
+          "id": "d3_w20",
+          "points": [
+            {
+              "x": 660,
+              "y": 320
+            },
+            {
+              "x": 1060,
+              "y": 320
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "d3_ha0",
+            "pinId": "s"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "d3_s0",
+            "pinId": "in0"
+          }
+        }
+      ]
+    },
+    "sub_bin4_bcd": {
+      "id": "sub_bin4_bcd",
+      "name": "4-Bit to BCD",
+      "shortName": "B4>BCD",
+      "mode": "standard",
+      "description": "Converts 4-bit binary (0–15) to 2-digit BCD (Tens T0, Ones O3–O0).",
+      "components": [
+        {
+          "id": "b4_3",
+          "type": "SUB_IN",
+          "x": 60,
+          "y": 60,
+          "rotation": 0,
+          "props": {
+            "label": "B3",
+            "value": 0
+          }
+        },
+        {
+          "id": "b4_2",
+          "type": "SUB_IN",
+          "x": 60,
+          "y": 120,
+          "rotation": 0,
+          "props": {
+            "label": "B2",
+            "value": 0
+          }
+        },
+        {
+          "id": "b4_1",
+          "type": "SUB_IN",
+          "x": 60,
+          "y": 180,
+          "rotation": 0,
+          "props": {
+            "label": "B1",
+            "value": 0
+          }
+        },
+        {
+          "id": "b4_0",
+          "type": "SUB_IN",
+          "x": 60,
+          "y": 240,
+          "rotation": 0,
+          "props": {
+            "label": "B0",
+            "value": 0
+          }
+        },
+        {
+          "id": "b4_zero",
+          "type": "CONST_0",
+          "x": 60,
+          "y": 320,
+          "rotation": 0,
+          "props": {}
+        },
+        {
+          "id": "b4_c1",
+          "type": "SUBCIRCUIT",
+          "x": 260,
+          "y": 80,
+          "rotation": 0,
+          "props": {
+            "subcircuitId": "sub_add3",
+            "label": "ADD3"
+          }
+        },
+        {
+          "id": "b4_t0",
+          "type": "SUB_OUT",
+          "x": 500,
+          "y": 40,
+          "rotation": 0,
+          "props": {
+            "label": "T0"
+          }
+        },
+        {
+          "id": "b4_o3",
+          "type": "SUB_OUT",
+          "x": 500,
+          "y": 100,
+          "rotation": 0,
+          "props": {
+            "label": "O3"
+          }
+        },
+        {
+          "id": "b4_o2",
+          "type": "SUB_OUT",
+          "x": 500,
+          "y": 160,
+          "rotation": 0,
+          "props": {
+            "label": "O2"
+          }
+        },
+        {
+          "id": "b4_o1",
+          "type": "SUB_OUT",
+          "x": 500,
+          "y": 220,
+          "rotation": 0,
+          "props": {
+            "label": "O1"
+          }
+        },
+        {
+          "id": "b4_o0",
+          "type": "SUB_OUT",
+          "x": 500,
+          "y": 280,
+          "rotation": 0,
+          "props": {
+            "label": "O0"
+          }
+        }
+      ],
+      "wires": [
+        {
+          "id": "b4_w1",
+          "points": [
+            {
+              "x": 120,
+              "y": 340
+            },
+            {
+              "x": 160,
+              "y": 340
+            },
+            {
+              "x": 160,
+              "y": 120
+            },
+            {
+              "x": 260,
+              "y": 120
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "b4_zero",
+            "pinId": "out"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "b4_c1",
+            "pinId": "d3_a3"
+          }
+        },
+        {
+          "id": "b4_w2",
+          "points": [
+            {
+              "x": 120,
+              "y": 80
+            },
+            {
+              "x": 180,
+              "y": 80
+            },
+            {
+              "x": 180,
+              "y": 140
+            },
+            {
+              "x": 260,
+              "y": 140
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "b4_3",
+            "pinId": "out"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "b4_c1",
+            "pinId": "d3_a2"
+          }
+        },
+        {
+          "id": "b4_w3",
+          "points": [
+            {
+              "x": 120,
+              "y": 140
+            },
+            {
+              "x": 200,
+              "y": 140
+            },
+            {
+              "x": 200,
+              "y": 160
+            },
+            {
+              "x": 260,
+              "y": 160
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "b4_2",
+            "pinId": "out"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "b4_c1",
+            "pinId": "d3_a1"
+          }
+        },
+        {
+          "id": "b4_w4",
+          "points": [
+            {
+              "x": 120,
+              "y": 200
+            },
+            {
+              "x": 220,
+              "y": 200
+            },
+            {
+              "x": 220,
+              "y": 180
+            },
+            {
+              "x": 260,
+              "y": 180
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "b4_1",
+            "pinId": "out"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "b4_c1",
+            "pinId": "d3_a0"
+          }
+        },
+        {
+          "id": "b4_w5",
+          "points": [
+            {
+              "x": 360,
+              "y": 120
+            },
+            {
+              "x": 420,
+              "y": 120
+            },
+            {
+              "x": 420,
+              "y": 60
+            },
+            {
+              "x": 500,
+              "y": 60
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "b4_c1",
+            "pinId": "d3_s3"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "b4_t0",
+            "pinId": "in0"
+          }
+        },
+        {
+          "id": "b4_w6",
+          "points": [
+            {
+              "x": 360,
+              "y": 140
+            },
+            {
+              "x": 430,
+              "y": 140
+            },
+            {
+              "x": 430,
+              "y": 120
+            },
+            {
+              "x": 500,
+              "y": 120
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "b4_c1",
+            "pinId": "d3_s2"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "b4_o3",
+            "pinId": "in0"
+          }
+        },
+        {
+          "id": "b4_w7",
+          "points": [
+            {
+              "x": 360,
+              "y": 160
+            },
+            {
+              "x": 440,
+              "y": 160
+            },
+            {
+              "x": 440,
+              "y": 180
+            },
+            {
+              "x": 500,
+              "y": 180
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "b4_c1",
+            "pinId": "d3_s1"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "b4_o2",
+            "pinId": "in0"
+          }
+        },
+        {
+          "id": "b4_w8",
+          "points": [
+            {
+              "x": 360,
+              "y": 180
+            },
+            {
+              "x": 450,
+              "y": 180
+            },
+            {
+              "x": 450,
+              "y": 240
+            },
+            {
+              "x": 500,
+              "y": 240
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "b4_c1",
+            "pinId": "d3_s0"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "b4_o1",
+            "pinId": "in0"
+          }
+        },
+        {
+          "id": "b4_w9",
+          "points": [
+            {
+              "x": 120,
+              "y": 260
+            },
+            {
+              "x": 240,
+              "y": 260
+            },
+            {
+              "x": 240,
+              "y": 300
+            },
+            {
+              "x": 500,
+              "y": 300
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "b4_0",
+            "pinId": "out"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "b4_o0",
+            "pinId": "in0"
+          }
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "id": "dip_in",
+      "type": "DIP_SW_4",
+      "x": 80,
+      "y": 140,
+      "rotation": 0,
+      "props": {
+        "label": "BIN (3:0)",
+        "bits": [
+          1,
+          0,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "ic_b4bcd",
+      "type": "SUBCIRCUIT",
+      "x": 260,
+      "y": 120,
+      "rotation": 0,
+      "props": {
+        "subcircuitId": "sub_bin4_bcd",
+        "label": "BIN4 → BCD"
+      }
+    },
+    {
+      "id": "gnd_pad",
+      "type": "CONST_0",
+      "x": 80,
+      "y": 300,
+      "rotation": 0,
+      "props": {}
+    },
+    {
+      "id": "seg2",
+      "type": "SEVEN_SEG_2",
+      "x": 520,
+      "y": 100,
+      "rotation": 0,
+      "props": {
+        "label": "BCD (00–15)",
+        "color": "#22c55e"
+      }
+    }
+  ],
+  "wires": [
+    {
+      "id": "w_b3",
+      "points": [
+        {
+          "x": 160,
+          "y": 220
+        },
+        {
+          "x": 180,
+          "y": 220
+        },
+        {
+          "x": 180,
+          "y": 160
+        },
+        {
+          "x": 260,
+          "y": 160
+        }
+      ],
+      "start": {
+        "kind": "pin",
+        "componentId": "dip_in",
+        "pinId": "s3"
+      },
+      "end": {
+        "kind": "pin",
+        "componentId": "ic_b4bcd",
+        "pinId": "b4_3"
+      }
+    },
+    {
+      "id": "w_b2",
+      "points": [
+        {
+          "x": 160,
+          "y": 200
+        },
+        {
+          "x": 200,
+          "y": 200
+        },
+        {
+          "x": 200,
+          "y": 180
+        },
+        {
+          "x": 260,
+          "y": 180
+        }
+      ],
+      "start": {
+        "kind": "pin",
+        "componentId": "dip_in",
+        "pinId": "s2"
+      },
+      "end": {
+        "kind": "pin",
+        "componentId": "ic_b4bcd",
+        "pinId": "b4_2"
+      }
+    },
+    {
+      "id": "w_b1",
+      "points": [
+        {
+          "x": 160,
+          "y": 180
+        },
+        {
+          "x": 220,
+          "y": 180
+        },
+        {
+          "x": 220,
+          "y": 200
+        },
+        {
+          "x": 260,
+          "y": 200
+        }
+      ],
+      "start": {
+        "kind": "pin",
+        "componentId": "dip_in",
+        "pinId": "s1"
+      },
+      "end": {
+        "kind": "pin",
+        "componentId": "ic_b4bcd",
+        "pinId": "b4_1"
+      }
+    },
+    {
+      "id": "w_b0",
+      "points": [
+        {
+          "x": 160,
+          "y": 160
+        },
+        {
+          "x": 240,
+          "y": 160
+        },
+        {
+          "x": 240,
+          "y": 220
+        },
+        {
+          "x": 260,
+          "y": 220
+        }
+      ],
+      "start": {
+        "kind": "pin",
+        "componentId": "dip_in",
+        "pinId": "s0"
+      },
+      "end": {
+        "kind": "pin",
+        "componentId": "ic_b4bcd",
+        "pinId": "b4_0"
+      }
+    },
+    {
+      "id": "w_d1_3",
+      "points": [
+        {
+          "x": 140,
+          "y": 320
+        },
+        {
+          "x": 450,
+          "y": 320
+        },
+        {
+          "x": 450,
+          "y": 380
+        },
+        {
+          "x": 540,
+          "y": 380
+        },
+        {
+          "x": 540,
+          "y": 220
+        }
+      ],
+      "start": {
+        "kind": "pin",
+        "componentId": "gnd_pad",
+        "pinId": "out"
+      },
+      "end": {
+        "kind": "pin",
+        "componentId": "seg2",
+        "pinId": "d1_3"
+      }
+    },
+    {
+      "id": "w_d1_2",
+      "points": [
+        {
+          "x": 140,
+          "y": 320
+        },
+        {
+          "x": 458,
+          "y": 320
+        },
+        {
+          "x": 458,
+          "y": 390
+        },
+        {
+          "x": 560,
+          "y": 390
+        },
+        {
+          "x": 560,
+          "y": 220
+        }
+      ],
+      "start": {
+        "kind": "pin",
+        "componentId": "gnd_pad",
+        "pinId": "out"
+      },
+      "end": {
+        "kind": "pin",
+        "componentId": "seg2",
+        "pinId": "d1_2"
+      }
+    },
+    {
+      "id": "w_d1_1",
+      "points": [
+        {
+          "x": 140,
+          "y": 320
+        },
+        {
+          "x": 466,
+          "y": 320
+        },
+        {
+          "x": 466,
+          "y": 400
+        },
+        {
+          "x": 580,
+          "y": 400
+        },
+        {
+          "x": 580,
+          "y": 220
+        }
+      ],
+      "start": {
+        "kind": "pin",
+        "componentId": "gnd_pad",
+        "pinId": "out"
+      },
+      "end": {
+        "kind": "pin",
+        "componentId": "seg2",
+        "pinId": "d1_1"
+      }
+    },
+    {
+      "id": "w_d1_0",
+      "points": [
+        {
+          "x": 360,
+          "y": 160
+        },
+        {
+          "x": 474,
+          "y": 160
+        },
+        {
+          "x": 474,
+          "y": 410
+        },
+        {
+          "x": 600,
+          "y": 410
+        },
+        {
+          "x": 600,
+          "y": 220
+        }
+      ],
+      "start": {
+        "kind": "pin",
+        "componentId": "ic_b4bcd",
+        "pinId": "b4_t0"
+      },
+      "end": {
+        "kind": "pin",
+        "componentId": "seg2",
+        "pinId": "d1_0"
+      }
+    },
+    {
+      "id": "w_d0_3",
+      "points": [
+        {
+          "x": 360,
+          "y": 180
+        },
+        {
+          "x": 482,
+          "y": 180
+        },
+        {
+          "x": 482,
+          "y": 420
+        },
+        {
+          "x": 640,
+          "y": 420
+        },
+        {
+          "x": 640,
+          "y": 220
+        }
+      ],
+      "start": {
+        "kind": "pin",
+        "componentId": "ic_b4bcd",
+        "pinId": "b4_o3"
+      },
+      "end": {
+        "kind": "pin",
+        "componentId": "seg2",
+        "pinId": "d0_3"
+      }
+    },
+    {
+      "id": "w_d0_2",
+      "points": [
+        {
+          "x": 360,
+          "y": 200
+        },
+        {
+          "x": 490,
+          "y": 200
+        },
+        {
+          "x": 490,
+          "y": 430
+        },
+        {
+          "x": 660,
+          "y": 430
+        },
+        {
+          "x": 660,
+          "y": 220
+        }
+      ],
+      "start": {
+        "kind": "pin",
+        "componentId": "ic_b4bcd",
+        "pinId": "b4_o2"
+      },
+      "end": {
+        "kind": "pin",
+        "componentId": "seg2",
+        "pinId": "d0_2"
+      }
+    },
+    {
+      "id": "w_d0_1",
+      "points": [
+        {
+          "x": 360,
+          "y": 220
+        },
+        {
+          "x": 498,
+          "y": 220
+        },
+        {
+          "x": 498,
+          "y": 440
+        },
+        {
+          "x": 680,
+          "y": 440
+        },
+        {
+          "x": 680,
+          "y": 220
+        }
+      ],
+      "start": {
+        "kind": "pin",
+        "componentId": "ic_b4bcd",
+        "pinId": "b4_o1"
+      },
+      "end": {
+        "kind": "pin",
+        "componentId": "seg2",
+        "pinId": "d0_1"
+      }
+    },
+    {
+      "id": "w_d0_0",
+      "points": [
+        {
+          "x": 360,
+          "y": 240
+        },
+        {
+          "x": 506,
+          "y": 240
+        },
+        {
+          "x": 506,
+          "y": 450
+        },
+        {
+          "x": 700,
+          "y": 450
+        },
+        {
+          "x": 700,
+          "y": 220
+        }
+      ],
+      "start": {
+        "kind": "pin",
+        "componentId": "ic_b4bcd",
+        "pinId": "b4_o0"
+      },
+      "end": {
+        "kind": "pin",
+        "componentId": "seg2",
+        "pinId": "d0_0"
+      }
+    }
+  ]
+}

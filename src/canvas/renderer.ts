@@ -5,6 +5,7 @@ import type {
   NetSnapshot,
   PinDef,
   Point,
+  SubcircuitDef,
 } from '../core/types';
 import {
   GRID_SIZE,
@@ -14,10 +15,12 @@ import {
 } from '../core/types';
 import {
   COMPONENT_DEFS,
+  getComponentPins,
   getComponentSizePx,
   getPinWorldPosition,
   getPinWorldSide,
 } from '../core/components';
+import { getSubcircuitShortName } from '../core/subcircuits';
 import { computeJunctionDots } from '../core/geometry';
 
 export interface Camera {
@@ -172,13 +175,13 @@ export function renderCircuit(
     const isSelected = overlay.selectedComponentIds.has(comp.id);
     const isHovered =
       overlay.hover.kind === 'component' && overlay.hover.componentId === comp.id;
-    drawComponent(ctx, comp, snapshot, isSelected, isHovered, overlay.hover);
+    drawComponent(ctx, comp, snapshot, isSelected, isHovered, overlay.hover, doc.subcircuits);
   }
 
   // Pin hover tooltip (drawn on top in world space, scaled inversely by zoom)
   if (overlay.hover.kind === 'pin' && overlay.hover.componentId && overlay.hover.pinId && overlay.hover.point) {
     const comp = doc.components.find((c) => c.id === overlay.hover.componentId);
-    const pin = comp && COMPONENT_DEFS[comp.type].getPins(comp.props).find((p) => p.id === overlay.hover.pinId);
+    const pin = comp && getComponentPins(comp, doc.subcircuits).find((p) => p.id === overlay.hover.pinId);
     if (comp && pin) {
       const val = snapshot.pinValues[pinKey(comp.id, pin.id)] ?? 'Z';
       const role = pin.implicit ? 'auto-powered' : pin.direction;
@@ -297,10 +300,11 @@ function drawComponent(
   isSelected: boolean,
   isHovered: boolean,
   hover: HoverTarget,
+  subcircuits?: Record<string, SubcircuitDef>,
 ): void {
   const def = COMPONENT_DEFS[comp.type];
-  const { width, height } = getComponentSizePx(comp);
-  const pins = def.getPins(comp.props);
+  const { width, height } = getComponentSizePx(comp, subcircuits);
+  const pins = getComponentPins(comp, subcircuits);
   const cx = comp.x + width / 2;
   const cy = comp.y + height / 2;
 
@@ -533,6 +537,93 @@ function drawComponent(
         ctx.restore();
       }
     }
+  } else if (comp.type === 'SUB_IN') {
+    const outVal = snapshot.pinValues[pinKey(comp.id, 'out')] ?? (comp.props.value === 1 ? 1 : 0);
+    const isOn = outVal === 1;
+    // Rounded port tag pointing right toward the pin
+    ctx.fillStyle = isOn ? '#1e1b4b' : '#131c31';
+    ctx.fill();
+    ctx.lineWidth = isSelected ? 2.2 : 1.6;
+    ctx.strokeStyle = isSelected ? '#60a5fa' : isOn ? '#818cf8' : isHovered ? '#6366f1' : '#4338ca';
+    ctx.stroke();
+
+    // Small direction arrow on right edge inside port
+    ctx.fillStyle = isOn ? '#a5b4fc' : '#64748b';
+    ctx.beginPath();
+    ctx.moveTo(bx + width - 13, -5);
+    ctx.lineTo(bx + width - 6, 0);
+    ctx.lineTo(bx + width - 13, 5);
+    ctx.closePath();
+    ctx.fill();
+
+    // Logic value readout
+    ctx.fillStyle = LOGIC_COLORS[outVal];
+    ctx.font = 'bold 12px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(outVal), -6, 0.5);
+  } else if (comp.type === 'SUB_OUT') {
+    const inVal = snapshot.pinValues[pinKey(comp.id, 'in0')] ?? 'Z';
+    const isOn = inVal === 1;
+    ctx.fillStyle = isOn ? '#1e1b4b' : '#131c31';
+    ctx.fill();
+    ctx.lineWidth = isSelected ? 2.2 : 1.6;
+    ctx.strokeStyle = isSelected ? '#60a5fa' : isOn ? '#818cf8' : isHovered ? '#6366f1' : '#4338ca';
+    ctx.stroke();
+
+    // Small direction arrow on left edge inside port
+    ctx.fillStyle = isOn ? '#a5b4fc' : '#64748b';
+    ctx.beginPath();
+    ctx.moveTo(bx + 6, -5);
+    ctx.lineTo(bx + 13, 0);
+    ctx.lineTo(bx + 6, 5);
+    ctx.closePath();
+    ctx.fill();
+
+    // Logic value readout
+    ctx.fillStyle = LOGIC_COLORS[inVal];
+    ctx.font = 'bold 12px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(inVal), 6, 0.5);
+  } else if (comp.type === 'SUBCIRCUIT') {
+    const sub = comp.props.subcircuitId ? subcircuits?.[comp.props.subcircuitId] : undefined;
+    const shortTitle = sub ? getSubcircuitShortName(sub) : 'MISSING';
+    ctx.fillStyle = '#12152e';
+    ctx.fill();
+    ctx.lineWidth = isSelected ? 2.4 : 1.7;
+    ctx.strokeStyle = isSelected
+      ? '#60a5fa'
+      : isHovered
+        ? '#818cf8'
+        : sub
+          ? '#6366f1'
+          : '#ef4444';
+    ctx.stroke();
+
+    // Accent header bar
+    ctx.save();
+    roundRectPath(ctx, bx + 1, by + 1, width - 2, height - 2, 5);
+    ctx.clip();
+    ctx.fillStyle = sub ? '#312e81' : '#7f1d1d';
+    ctx.fillRect(bx, by, width, 18);
+    ctx.restore();
+
+    // Short IC name inside header
+    ctx.fillStyle = sub ? '#e0e7ff' : '#fecaca';
+    ctx.font = 'bold 10.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(shortTitle, 0, by + 10);
+
+    // Subtle double-click badge hint in footer
+    if (isHovered || isSelected) {
+      ctx.fillStyle = '#818cf8';
+      ctx.font = '600 7.5px Inter, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText('2× click', 0, by + height - 4);
+    }
   } else if (comp.type === 'CLOCK') {
     const outVal = snapshot.pinValues[pinKey(comp.id, 'out')] ?? 0;
     ctx.fillStyle = outVal === 1 ? '#122921' : '#131c31';
@@ -609,16 +700,22 @@ function drawComponent(
   }
 
   // Optional custom label drawn cleanly above component
-  if (comp.props.label) {
+  // For SUBCIRCUIT blocks, default to showing the subcircuit's full name if no custom label is set
+  const displayLabel =
+    comp.props.label ||
+    (comp.type === 'SUBCIRCUIT' && comp.props.subcircuitId
+      ? subcircuits?.[comp.props.subcircuitId]?.name
+      : undefined);
+  if (displayLabel) {
     ctx.save();
     // Keep label upright even if component is rotated
     ctx.rotate((-comp.rotation * Math.PI) / 180);
     const labelY = comp.rotation === 90 || comp.rotation === 270 ? -width / 2 - 12 : -height / 2 - 12;
-    ctx.fillStyle = '#94a3b8';
+    ctx.fillStyle = comp.type === 'SUB_IN' || comp.type === 'SUB_OUT' ? '#a5b4fc' : '#94a3b8';
     ctx.font = '600 10.5px Inter, system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(comp.props.label, 0, labelY);
+    ctx.fillText(displayLabel, 0, labelY);
     ctx.restore();
   }
 
@@ -641,7 +738,9 @@ function drawComponent(
       comp.type === 'SWITCH' ||
       comp.type === 'BUTTON' ||
       comp.type === 'DIP_SW_4' ||
-      comp.type === 'DIP_SW_8'
+      comp.type === 'DIP_SW_8' ||
+      comp.type === 'SUB_IN' ||
+      comp.type === 'SUB_OUT'
     ) {
       continue;
     }
@@ -690,7 +789,7 @@ function drawComponent(
 
   // Draw pins in world space so they stay crisp & exact
   for (const pin of pins) {
-    drawPin(ctx, comp, pin, snapshot, hover);
+    drawPin(ctx, comp, pin, snapshot, hover, subcircuits);
   }
 }
 
@@ -700,8 +799,9 @@ function drawPin(
   pin: PinDef,
   snapshot: NetSnapshot,
   hover: HoverTarget,
+  subcircuits?: Record<string, SubcircuitDef>,
 ): void {
-  const pos = getPinWorldPosition(comp, pin);
+  const pos = getPinWorldPosition(comp, pin, subcircuits);
   const side = getPinWorldSide(comp, pin);
   const val: LogicValue = snapshot.pinValues[pinKey(comp.id, pin.id)] ?? 'Z';
   const isHovered =

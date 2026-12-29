@@ -33,10 +33,10 @@ function signalLabel(comp: ComponentInstance, fallbackPrefix: string, index: num
  */
 export function generateTruthTable(doc: CircuitDocument): TruthTableResult {
   const inputComps = doc.components.filter(
-    (c) => c.type === 'SWITCH' || c.type === 'BUTTON',
+    (c) => c.type === 'SWITCH' || c.type === 'BUTTON' || c.type === 'SUB_IN',
   );
   const outputComps = doc.components.filter(
-    (c) => c.type === 'LED' || c.type === 'PROBE',
+    (c) => c.type === 'LED' || c.type === 'PROBE' || c.type === 'SUB_OUT',
   );
 
   const inputs: TruthTableSignal[] = inputComps.map((c, i) => ({

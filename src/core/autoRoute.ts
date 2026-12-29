@@ -45,7 +45,7 @@ export function autoRouteAroundComponents(
   let maxGy = Math.max(sgy, egy) + 6;
 
   for (const comp of doc.components) {
-    const b = getComponentBounds(comp);
+    const b = getComponentBounds(comp, doc.subcircuits);
     const x0 = Math.floor(b.x / GRID_SIZE);
     const y0 = Math.floor(b.y / GRID_SIZE);
     const x1 = Math.ceil((b.x + b.width) / GRID_SIZE);

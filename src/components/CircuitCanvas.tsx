@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   CircuitDocument,
+  ComponentInstance,
   ComponentType,
   NetSnapshot,
   PinSide,
@@ -11,6 +12,7 @@ import type {
 import {
   COMPONENT_DEFS,
   getComponentBounds,
+  getComponentPins,
   getComponentSizePx,
   getPinWorldPosition,
   getPinWorldSide,
@@ -38,10 +40,13 @@ interface CircuitCanvasProps {
   onMoveComponents: (positions: Record<string, Point>, commitHistory: boolean) => void;
   onToggleSwitch: (id: string) => void;
   onToggleDipBit: (id: string, bitIndex: number) => void;
+  onToggleSubIn?: (id: string) => void;
+  onDoubleClickComponent?: (comp: ComponentInstance) => void;
   onSetButton: (id: string, value: 0 | 1) => void;
   onAddWire: (wire: Wire) => void;
   onUpdateWirePoints: (wireId: string, points: Point[], commitHistory: boolean) => void;
   onDropComponent: (type: ComponentType, worldPos: Point) => void;
+  onDropSubcircuit?: (subcircuitId: string, worldPos: Point) => void;
   onCursorMove?: (worldPos: Point) => void;
   toolMode: 'select' | 'pan';
 }
@@ -96,10 +101,13 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   onMoveComponents,
   onToggleSwitch,
   onToggleDipBit,
+  onToggleSubIn,
+  onDoubleClickComponent,
   onSetButton,
   onAddWire,
   onUpdateWirePoints,
   onDropComponent,
+  onDropSubcircuit,
   onCursorMove,
   toolMode,
 }) => {
@@ -169,9 +177,9 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       // 1. Pins first (highest priority for wiring)
       for (let i = doc.components.length - 1; i >= 0; i--) {
         const comp = doc.components[i];
-        const pins = COMPONENT_DEFS[comp.type].getPins(comp.props);
+        const pins = getComponentPins(comp, doc.subcircuits);
         for (const pin of pins) {
-          const p = getPinWorldPosition(comp, pin);
+          const p = getPinWorldPosition(comp, pin, doc.subcircuits);
           if (Math.hypot(worldPt.x - p.x, worldPt.y - p.y) <= 10) {
             return { kind: 'pin', componentId: comp.id, pinId: pin.id, point: p };
           }
@@ -181,7 +189,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       // 2. Components
       for (let i = doc.components.length - 1; i >= 0; i--) {
         const comp = doc.components[i];
-        const b = getComponentBounds(comp);
+        const b = getComponentBounds(comp, doc.subcircuits);
         if (
           worldPt.x >= b.x &&
           worldPt.x <= b.x + b.width &&
@@ -227,7 +235,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       if (hover.kind === 'pin' && hover.point && hover.componentId && hover.pinId) {
         target = hover.point;
         const c = doc.components.find((x) => x.id === hover.componentId);
-        const p = c && COMPONENT_DEFS[c.type].getPins(c.props).find((x) => x.id === hover.pinId);
+        const p = c && getComponentPins(c, doc.subcircuits).find((x) => x.id === hover.pinId);
         if (c && p) endSide = getPinWorldSide(c, p);
       } else if (hover.kind === 'wire' && hover.point) {
         target = hover.point;
@@ -305,7 +313,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       const anchor = mode.committed[mode.committed.length - 1];
       if (hit.kind === 'pin' && hit.componentId && hit.pinId && hit.point) {
         const comp = doc.components.find((c) => c.id === hit.componentId)!;
-        const pin = COMPONENT_DEFS[comp.type].getPins(comp.props).find((p) => p.id === hit.pinId)!;
+        const pin = getComponentPins(comp, doc.subcircuits).find((p) => p.id === hit.pinId)!;
         if (pin.implicit) return; // VCC/GND are auto-connected internally
         const endSide = getPinWorldSide(comp, pin);
         const seg = routeOrthogonal(anchor, hit.point, mode.lastSide ?? mode.startSide, endSide);
@@ -362,7 +370,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     // Start wire from pin (skip implicit VCC/GND power pins)
     if (hit.kind === 'pin' && hit.componentId && hit.pinId && hit.point) {
       const comp = doc.components.find((c) => c.id === hit.componentId)!;
-      const pin = COMPONENT_DEFS[comp.type].getPins(comp.props).find((p) => p.id === hit.pinId)!;
+      const pin = getComponentPins(comp, doc.subcircuits).find((p) => p.id === hit.pinId)!;
       if (pin.implicit) return;
       const startSide = getPinWorldSide(comp, pin);
       setMode({
@@ -421,7 +429,10 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         startWorld: world,
         origins,
         moved: false,
-        clickedSwitchId: comp.type === 'SWITCH' && !isShift ? comp.id : undefined,
+        clickedSwitchId:
+          (comp.type === 'SWITCH' || comp.type === 'SUB_IN') && !isShift
+            ? comp.id
+            : undefined,
         clickedDip,
         pressedButtonId: comp.type === 'BUTTON' && !isShift ? comp.id : undefined,
       });
@@ -527,7 +538,12 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         onSetButton(mode.pressedButtonId, 0);
       }
       if (!mode.moved && mode.clickedSwitchId) {
-        onToggleSwitch(mode.clickedSwitchId);
+        const clicked = doc.components.find((c) => c.id === mode.clickedSwitchId);
+        if (clicked?.type === 'SUB_IN') {
+          onToggleSubIn?.(mode.clickedSwitchId);
+        } else {
+          onToggleSwitch(mode.clickedSwitchId);
+        }
       } else if (!mode.moved && mode.clickedDip) {
         onToggleDipBit(mode.clickedDip.id, mode.clickedDip.bitIndex);
       } else if (mode.moved) {
@@ -559,7 +575,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       if (maxX - minX > 5 || maxY - minY > 5) {
         const comps = new Set<string>();
         for (const c of doc.components) {
-          const b = getComponentBounds(c);
+          const b = getComponentBounds(c, doc.subcircuits);
           const overlap =
             b.x < maxX && b.x + b.width > minX && b.y < maxY && b.y + b.height > minY;
           if (overlap) comps.add(c.id);
@@ -607,10 +623,26 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
 
   const handleDrop = (e: React.DragEvent<HTMLCanvasElement>) => {
     e.preventDefault();
+    const subId = e.dataTransfer.getData('application/logicgrid-subcircuit');
+    if (subId && onDropSubcircuit) {
+      const world = snapPoint(screenToWorld(e.clientX, e.clientY), snapToGrid);
+      onDropSubcircuit(subId, world);
+      return;
+    }
     const type = e.dataTransfer.getData('application/logicgrid-component') as ComponentType;
     if (!type || !COMPONENT_DEFS[type]) return;
     const world = snapPoint(screenToWorld(e.clientX, e.clientY), snapToGrid);
     onDropComponent(type, world);
+  };
+
+  const handleDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (!onDoubleClickComponent) return;
+    const world = screenToWorld(e.clientX, e.clientY);
+    const hit = findHit(world);
+    if (hit.kind === 'component' && hit.componentId) {
+      const comp = doc.components.find((c) => c.id === hit.componentId);
+      if (comp) onDoubleClickComponent(comp);
+    }
   };
 
   let cursor = 'default';
@@ -630,6 +662,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
         onMouseLeave={handleMouseUp}
+        onDoubleClick={handleDoubleClick}
         onWheel={handleWheel}
         onDragOver={handleDragOver}
         onDrop={handleDrop}

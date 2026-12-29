@@ -1,0 +1,1987 @@
+{
+  "version": 1,
+  "name": "4-Bit Ripple Carry Adder",
+  "mode": "standard",
+  "subcircuits": {
+    "sub_ha": {
+      "id": "sub_ha",
+      "name": "Half Adder",
+      "shortName": "HA",
+      "mode": "standard",
+      "description": "1-bit Half Adder built from XOR + AND gates.",
+      "components": [
+        {
+          "id": "ha_a",
+          "type": "SUB_IN",
+          "x": 60,
+          "y": 100,
+          "rotation": 0,
+          "props": {
+            "label": "A",
+            "value": 0
+          }
+        },
+        {
+          "id": "ha_b",
+          "type": "SUB_IN",
+          "x": 60,
+          "y": 180,
+          "rotation": 0,
+          "props": {
+            "label": "B",
+            "value": 0
+          }
+        },
+        {
+          "id": "ha_xor",
+          "type": "XOR",
+          "x": 220,
+          "y": 80,
+          "rotation": 0,
+          "props": {
+            "inputCount": 2
+          }
+        },
+        {
+          "id": "ha_and",
+          "type": "AND",
+          "x": 220,
+          "y": 200,
+          "rotation": 0,
+          "props": {
+            "inputCount": 2
+          }
+        },
+        {
+          "id": "ha_s",
+          "type": "SUB_OUT",
+          "x": 400,
+          "y": 100,
+          "rotation": 0,
+          "props": {
+            "label": "S"
+          }
+        },
+        {
+          "id": "ha_c",
+          "type": "SUB_OUT",
+          "x": 400,
+          "y": 220,
+          "rotation": 0,
+          "props": {
+            "label": "C"
+          }
+        }
+      ],
+      "wires": [
+        {
+          "id": "ha_w1",
+          "points": [
+            {
+              "x": 120,
+              "y": 120
+            },
+            {
+              "x": 160,
+              "y": 120
+            },
+            {
+              "x": 160,
+              "y": 100
+            },
+            {
+              "x": 220,
+              "y": 100
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "ha_a",
+            "pinId": "out"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "ha_xor",
+            "pinId": "in0"
+          }
+        },
+        {
+          "id": "ha_w2",
+          "points": [
+            {
+              "x": 120,
+              "y": 200
+            },
+            {
+              "x": 180,
+              "y": 200
+            },
+            {
+              "x": 180,
+              "y": 120
+            },
+            {
+              "x": 220,
+              "y": 120
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "ha_b",
+            "pinId": "out"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "ha_xor",
+            "pinId": "in1"
+          }
+        },
+        {
+          "id": "ha_w3",
+          "points": [
+            {
+              "x": 120,
+              "y": 120
+            },
+            {
+              "x": 160,
+              "y": 120
+            },
+            {
+              "x": 160,
+              "y": 220
+            },
+            {
+              "x": 220,
+              "y": 220
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "ha_a",
+            "pinId": "out"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "ha_and",
+            "pinId": "in0"
+          }
+        },
+        {
+          "id": "ha_w4",
+          "points": [
+            {
+              "x": 120,
+              "y": 200
+            },
+            {
+              "x": 180,
+              "y": 200
+            },
+            {
+              "x": 180,
+              "y": 240
+            },
+            {
+              "x": 220,
+              "y": 240
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "ha_b",
+            "pinId": "out"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "ha_and",
+            "pinId": "in1"
+          }
+        },
+        {
+          "id": "ha_w5",
+          "points": [
+            {
+              "x": 300,
+              "y": 120
+            },
+            {
+              "x": 400,
+              "y": 120
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "ha_xor",
+            "pinId": "out"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "ha_s",
+            "pinId": "in0"
+          }
+        },
+        {
+          "id": "ha_w6",
+          "points": [
+            {
+              "x": 300,
+              "y": 240
+            },
+            {
+              "x": 400,
+              "y": 240
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "ha_and",
+            "pinId": "out"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "ha_c",
+            "pinId": "in0"
+          }
+        }
+      ]
+    },
+    "sub_fa": {
+      "id": "sub_fa",
+      "name": "Full Adder",
+      "shortName": "FA",
+      "mode": "standard",
+      "description": "1-bit Full Adder built from 2× Half Adder + OR.",
+      "components": [
+        {
+          "id": "fa_a",
+          "type": "SUB_IN",
+          "x": 60,
+          "y": 80,
+          "rotation": 0,
+          "props": {
+            "label": "A",
+            "value": 0
+          }
+        },
+        {
+          "id": "fa_b",
+          "type": "SUB_IN",
+          "x": 60,
+          "y": 140,
+          "rotation": 0,
+          "props": {
+            "label": "B",
+            "value": 0
+          }
+        },
+        {
+          "id": "fa_cin",
+          "type": "SUB_IN",
+          "x": 60,
+          "y": 220,
+          "rotation": 0,
+          "props": {
+            "label": "Cin",
+            "value": 0
+          }
+        },
+        {
+          "id": "fa_ha1",
+          "type": "SUBCIRCUIT",
+          "x": 200,
+          "y": 60,
+          "rotation": 0,
+          "props": {
+            "subcircuitId": "sub_ha",
+            "label": "HA1"
+          }
+        },
+        {
+          "id": "fa_ha2",
+          "type": "SUBCIRCUIT",
+          "x": 380,
+          "y": 120,
+          "rotation": 0,
+          "props": {
+            "subcircuitId": "sub_ha",
+            "label": "HA2"
+          }
+        },
+        {
+          "id": "fa_or",
+          "type": "OR",
+          "x": 560,
+          "y": 200,
+          "rotation": 0,
+          "props": {
+            "inputCount": 2
+          }
+        },
+        {
+          "id": "fa_s",
+          "type": "SUB_OUT",
+          "x": 720,
+          "y": 140,
+          "rotation": 0,
+          "props": {
+            "label": "S"
+          }
+        },
+        {
+          "id": "fa_cout",
+          "type": "SUB_OUT",
+          "x": 720,
+          "y": 220,
+          "rotation": 0,
+          "props": {
+            "label": "Cout"
+          }
+        }
+      ],
+      "wires": [
+        {
+          "id": "fa_w1",
+          "points": [
+            {
+              "x": 120,
+              "y": 100
+            },
+            {
+              "x": 200,
+              "y": 100
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "fa_a",
+            "pinId": "out"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "fa_ha1",
+            "pinId": "ha_a"
+          }
+        },
+        {
+          "id": "fa_w2",
+          "points": [
+            {
+              "x": 120,
+              "y": 160
+            },
+            {
+              "x": 160,
+              "y": 160
+            },
+            {
+              "x": 160,
+              "y": 120
+            },
+            {
+              "x": 200,
+              "y": 120
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "fa_b",
+            "pinId": "out"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "fa_ha1",
+            "pinId": "ha_b"
+          }
+        },
+        {
+          "id": "fa_w3",
+          "points": [
+            {
+              "x": 300,
+              "y": 100
+            },
+            {
+              "x": 340,
+              "y": 100
+            },
+            {
+              "x": 340,
+              "y": 160
+            },
+            {
+              "x": 380,
+              "y": 160
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "fa_ha1",
+            "pinId": "ha_s"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "fa_ha2",
+            "pinId": "ha_a"
+          }
+        },
+        {
+          "id": "fa_w4",
+          "points": [
+            {
+              "x": 120,
+              "y": 240
+            },
+            {
+              "x": 320,
+              "y": 240
+            },
+            {
+              "x": 320,
+              "y": 180
+            },
+            {
+              "x": 380,
+              "y": 180
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "fa_cin",
+            "pinId": "out"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "fa_ha2",
+            "pinId": "ha_b"
+          }
+        },
+        {
+          "id": "fa_w5",
+          "points": [
+            {
+              "x": 480,
+              "y": 160
+            },
+            {
+              "x": 720,
+              "y": 160
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "fa_ha2",
+            "pinId": "ha_s"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "fa_s",
+            "pinId": "in0"
+          }
+        },
+        {
+          "id": "fa_w6",
+          "points": [
+            {
+              "x": 300,
+              "y": 120
+            },
+            {
+              "x": 520,
+              "y": 120
+            },
+            {
+              "x": 520,
+              "y": 220
+            },
+            {
+              "x": 560,
+              "y": 220
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "fa_ha1",
+            "pinId": "ha_c"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "fa_or",
+            "pinId": "in0"
+          }
+        },
+        {
+          "id": "fa_w7",
+          "points": [
+            {
+              "x": 480,
+              "y": 180
+            },
+            {
+              "x": 540,
+              "y": 180
+            },
+            {
+              "x": 540,
+              "y": 240
+            },
+            {
+              "x": 560,
+              "y": 240
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "fa_ha2",
+            "pinId": "ha_c"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "fa_or",
+            "pinId": "in1"
+          }
+        },
+        {
+          "id": "fa_w8",
+          "points": [
+            {
+              "x": 640,
+              "y": 240
+            },
+            {
+              "x": 720,
+              "y": 240
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "fa_or",
+            "pinId": "out"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "fa_cout",
+            "pinId": "in0"
+          }
+        }
+      ]
+    },
+    "sub_add4": {
+      "id": "sub_add4",
+      "name": "4-Bit Adder",
+      "shortName": "ADD4",
+      "mode": "standard",
+      "description": "4-bit Ripple Carry Adder built from 4× Full Adder subcircuits.",
+      "components": [
+        {
+          "id": "a4_a3",
+          "type": "SUB_IN",
+          "x": 40,
+          "y": 40,
+          "rotation": 0,
+          "props": {
+            "label": "A3",
+            "value": 0
+          }
+        },
+        {
+          "id": "a4_a2",
+          "type": "SUB_IN",
+          "x": 40,
+          "y": 100,
+          "rotation": 0,
+          "props": {
+            "label": "A2",
+            "value": 0
+          }
+        },
+        {
+          "id": "a4_a1",
+          "type": "SUB_IN",
+          "x": 40,
+          "y": 160,
+          "rotation": 0,
+          "props": {
+            "label": "A1",
+            "value": 0
+          }
+        },
+        {
+          "id": "a4_a0",
+          "type": "SUB_IN",
+          "x": 40,
+          "y": 220,
+          "rotation": 0,
+          "props": {
+            "label": "A0",
+            "value": 0
+          }
+        },
+        {
+          "id": "a4_b3",
+          "type": "SUB_IN",
+          "x": 40,
+          "y": 300,
+          "rotation": 0,
+          "props": {
+            "label": "B3",
+            "value": 0
+          }
+        },
+        {
+          "id": "a4_b2",
+          "type": "SUB_IN",
+          "x": 40,
+          "y": 360,
+          "rotation": 0,
+          "props": {
+            "label": "B2",
+            "value": 0
+          }
+        },
+        {
+          "id": "a4_b1",
+          "type": "SUB_IN",
+          "x": 40,
+          "y": 420,
+          "rotation": 0,
+          "props": {
+            "label": "B1",
+            "value": 0
+          }
+        },
+        {
+          "id": "a4_b0",
+          "type": "SUB_IN",
+          "x": 40,
+          "y": 480,
+          "rotation": 0,
+          "props": {
+            "label": "B0",
+            "value": 0
+          }
+        },
+        {
+          "id": "a4_cin",
+          "type": "SUB_IN",
+          "x": 40,
+          "y": 560,
+          "rotation": 0,
+          "props": {
+            "label": "Cin",
+            "value": 0
+          }
+        },
+        {
+          "id": "a4_fa0",
+          "type": "SUBCIRCUIT",
+          "x": 260,
+          "y": 40,
+          "rotation": 0,
+          "props": {
+            "subcircuitId": "sub_fa",
+            "label": "FA0"
+          }
+        },
+        {
+          "id": "a4_fa1",
+          "type": "SUBCIRCUIT",
+          "x": 260,
+          "y": 180,
+          "rotation": 0,
+          "props": {
+            "subcircuitId": "sub_fa",
+            "label": "FA1"
+          }
+        },
+        {
+          "id": "a4_fa2",
+          "type": "SUBCIRCUIT",
+          "x": 260,
+          "y": 320,
+          "rotation": 0,
+          "props": {
+            "subcircuitId": "sub_fa",
+            "label": "FA2"
+          }
+        },
+        {
+          "id": "a4_fa3",
+          "type": "SUBCIRCUIT",
+          "x": 260,
+          "y": 460,
+          "rotation": 0,
+          "props": {
+            "subcircuitId": "sub_fa",
+            "label": "FA3"
+          }
+        },
+        {
+          "id": "a4_s3",
+          "type": "SUB_OUT",
+          "x": 520,
+          "y": 60,
+          "rotation": 0,
+          "props": {
+            "label": "S3"
+          }
+        },
+        {
+          "id": "a4_s2",
+          "type": "SUB_OUT",
+          "x": 520,
+          "y": 140,
+          "rotation": 0,
+          "props": {
+            "label": "S2"
+          }
+        },
+        {
+          "id": "a4_s1",
+          "type": "SUB_OUT",
+          "x": 520,
+          "y": 220,
+          "rotation": 0,
+          "props": {
+            "label": "S1"
+          }
+        },
+        {
+          "id": "a4_s0",
+          "type": "SUB_OUT",
+          "x": 520,
+          "y": 300,
+          "rotation": 0,
+          "props": {
+            "label": "S0"
+          }
+        },
+        {
+          "id": "a4_cout",
+          "type": "SUB_OUT",
+          "x": 520,
+          "y": 400,
+          "rotation": 0,
+          "props": {
+            "label": "Cout"
+          }
+        }
+      ],
+      "wires": [
+        {
+          "id": "a4_w1",
+          "points": [
+            {
+              "x": 100,
+              "y": 240
+            },
+            {
+              "x": 120,
+              "y": 240
+            },
+            {
+              "x": 120,
+              "y": 80
+            },
+            {
+              "x": 260,
+              "y": 80
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "a4_a0",
+            "pinId": "out"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "a4_fa0",
+            "pinId": "fa_a"
+          }
+        },
+        {
+          "id": "a4_w2",
+          "points": [
+            {
+              "x": 100,
+              "y": 500
+            },
+            {
+              "x": 140,
+              "y": 500
+            },
+            {
+              "x": 140,
+              "y": 100
+            },
+            {
+              "x": 260,
+              "y": 100
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "a4_b0",
+            "pinId": "out"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "a4_fa0",
+            "pinId": "fa_b"
+          }
+        },
+        {
+          "id": "a4_w3",
+          "points": [
+            {
+              "x": 100,
+              "y": 580
+            },
+            {
+              "x": 160,
+              "y": 580
+            },
+            {
+              "x": 160,
+              "y": 120
+            },
+            {
+              "x": 260,
+              "y": 120
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "a4_cin",
+            "pinId": "out"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "a4_fa0",
+            "pinId": "fa_cin"
+          }
+        },
+        {
+          "id": "a4_w4",
+          "points": [
+            {
+              "x": 100,
+              "y": 180
+            },
+            {
+              "x": 130,
+              "y": 180
+            },
+            {
+              "x": 130,
+              "y": 220
+            },
+            {
+              "x": 260,
+              "y": 220
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "a4_a1",
+            "pinId": "out"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "a4_fa1",
+            "pinId": "fa_a"
+          }
+        },
+        {
+          "id": "a4_w5",
+          "points": [
+            {
+              "x": 100,
+              "y": 440
+            },
+            {
+              "x": 150,
+              "y": 440
+            },
+            {
+              "x": 150,
+              "y": 240
+            },
+            {
+              "x": 260,
+              "y": 240
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "a4_b1",
+            "pinId": "out"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "a4_fa1",
+            "pinId": "fa_b"
+          }
+        },
+        {
+          "id": "a4_w6",
+          "points": [
+            {
+              "x": 360,
+              "y": 100
+            },
+            {
+              "x": 440,
+              "y": 100
+            },
+            {
+              "x": 440,
+              "y": 160
+            },
+            {
+              "x": 220,
+              "y": 160
+            },
+            {
+              "x": 220,
+              "y": 260
+            },
+            {
+              "x": 260,
+              "y": 260
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "a4_fa0",
+            "pinId": "fa_cout"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "a4_fa1",
+            "pinId": "fa_cin"
+          }
+        },
+        {
+          "id": "a4_w7",
+          "points": [
+            {
+              "x": 100,
+              "y": 120
+            },
+            {
+              "x": 170,
+              "y": 120
+            },
+            {
+              "x": 170,
+              "y": 360
+            },
+            {
+              "x": 260,
+              "y": 360
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "a4_a2",
+            "pinId": "out"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "a4_fa2",
+            "pinId": "fa_a"
+          }
+        },
+        {
+          "id": "a4_w8",
+          "points": [
+            {
+              "x": 100,
+              "y": 380
+            },
+            {
+              "x": 260,
+              "y": 380
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "a4_b2",
+            "pinId": "out"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "a4_fa2",
+            "pinId": "fa_b"
+          }
+        },
+        {
+          "id": "a4_w9",
+          "points": [
+            {
+              "x": 360,
+              "y": 240
+            },
+            {
+              "x": 440,
+              "y": 240
+            },
+            {
+              "x": 440,
+              "y": 300
+            },
+            {
+              "x": 220,
+              "y": 300
+            },
+            {
+              "x": 220,
+              "y": 400
+            },
+            {
+              "x": 260,
+              "y": 400
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "a4_fa1",
+            "pinId": "fa_cout"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "a4_fa2",
+            "pinId": "fa_cin"
+          }
+        },
+        {
+          "id": "a4_w10",
+          "points": [
+            {
+              "x": 100,
+              "y": 60
+            },
+            {
+              "x": 200,
+              "y": 60
+            },
+            {
+              "x": 200,
+              "y": 500
+            },
+            {
+              "x": 260,
+              "y": 500
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "a4_a3",
+            "pinId": "out"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "a4_fa3",
+            "pinId": "fa_a"
+          }
+        },
+        {
+          "id": "a4_w11",
+          "points": [
+            {
+              "x": 100,
+              "y": 320
+            },
+            {
+              "x": 210,
+              "y": 320
+            },
+            {
+              "x": 210,
+              "y": 520
+            },
+            {
+              "x": 260,
+              "y": 520
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "a4_b3",
+            "pinId": "out"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "a4_fa3",
+            "pinId": "fa_b"
+          }
+        },
+        {
+          "id": "a4_w12",
+          "points": [
+            {
+              "x": 360,
+              "y": 380
+            },
+            {
+              "x": 440,
+              "y": 380
+            },
+            {
+              "x": 440,
+              "y": 440
+            },
+            {
+              "x": 220,
+              "y": 440
+            },
+            {
+              "x": 220,
+              "y": 540
+            },
+            {
+              "x": 260,
+              "y": 540
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "a4_fa2",
+            "pinId": "fa_cout"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "a4_fa3",
+            "pinId": "fa_cin"
+          }
+        },
+        {
+          "id": "a4_w13",
+          "points": [
+            {
+              "x": 360,
+              "y": 80
+            },
+            {
+              "x": 450,
+              "y": 80
+            },
+            {
+              "x": 450,
+              "y": 320
+            },
+            {
+              "x": 520,
+              "y": 320
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "a4_fa0",
+            "pinId": "fa_s"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "a4_s0",
+            "pinId": "in0"
+          }
+        },
+        {
+          "id": "a4_w14",
+          "points": [
+            {
+              "x": 360,
+              "y": 220
+            },
+            {
+              "x": 470,
+              "y": 220
+            },
+            {
+              "x": 470,
+              "y": 240
+            },
+            {
+              "x": 520,
+              "y": 240
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "a4_fa1",
+            "pinId": "fa_s"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "a4_s1",
+            "pinId": "in0"
+          }
+        },
+        {
+          "id": "a4_w15",
+          "points": [
+            {
+              "x": 360,
+              "y": 360
+            },
+            {
+              "x": 490,
+              "y": 360
+            },
+            {
+              "x": 490,
+              "y": 160
+            },
+            {
+              "x": 520,
+              "y": 160
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "a4_fa2",
+            "pinId": "fa_s"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "a4_s2",
+            "pinId": "in0"
+          }
+        },
+        {
+          "id": "a4_w16",
+          "points": [
+            {
+              "x": 360,
+              "y": 500
+            },
+            {
+              "x": 500,
+              "y": 500
+            },
+            {
+              "x": 500,
+              "y": 80
+            },
+            {
+              "x": 520,
+              "y": 80
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "a4_fa3",
+            "pinId": "fa_s"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "a4_s3",
+            "pinId": "in0"
+          }
+        },
+        {
+          "id": "a4_w17",
+          "points": [
+            {
+              "x": 360,
+              "y": 520
+            },
+            {
+              "x": 440,
+              "y": 520
+            },
+            {
+              "x": 440,
+              "y": 420
+            },
+            {
+              "x": 520,
+              "y": 420
+            }
+          ],
+          "start": {
+            "kind": "pin",
+            "componentId": "a4_fa3",
+            "pinId": "fa_cout"
+          },
+          "end": {
+            "kind": "pin",
+            "componentId": "a4_cout",
+            "pinId": "in0"
+          }
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "id": "dip_a",
+      "type": "DIP_SW_4",
+      "x": 80,
+      "y": 60,
+      "rotation": 0,
+      "props": {
+        "label": "A (3:0)",
+        "bits": [
+          1,
+          0,
+          0,
+          1
+        ]
+      }
+    },
+    {
+      "id": "dip_b",
+      "type": "DIP_SW_4",
+      "x": 80,
+      "y": 200,
+      "rotation": 0,
+      "props": {
+        "label": "B (3:0)",
+        "bits": [
+          0,
+          1,
+          1,
+          0
+        ]
+      }
+    },
+    {
+      "id": "sw_cin",
+      "type": "SWITCH",
+      "x": 80,
+      "y": 340,
+      "rotation": 0,
+      "props": {
+        "label": "Cin",
+        "value": 0
+      }
+    },
+    {
+      "id": "ic_add4",
+      "type": "SUBCIRCUIT",
+      "x": 300,
+      "y": 100,
+      "rotation": 0,
+      "props": {
+        "subcircuitId": "sub_add4",
+        "label": "4-Bit Adder"
+      }
+    },
+    {
+      "id": "gnd_pad",
+      "type": "CONST_0",
+      "x": 80,
+      "y": 420,
+      "rotation": 0,
+      "props": {}
+    },
+    {
+      "id": "seg2",
+      "type": "SEVEN_SEG_2",
+      "x": 560,
+      "y": 100,
+      "rotation": 0,
+      "props": {
+        "label": "HEX SUM (00–1F)",
+        "color": "#22c55e"
+      }
+    },
+    {
+      "id": "led_cout",
+      "type": "LED",
+      "x": 560,
+      "y": 280,
+      "rotation": 0,
+      "props": {
+        "label": "Cout",
+        "color": "#f59e0b"
+      }
+    }
+  ],
+  "wires": [
+    {
+      "id": "w_a3",
+      "points": [
+        {
+          "x": 160,
+          "y": 140
+        },
+        {
+          "x": 300,
+          "y": 140
+        }
+      ],
+      "start": {
+        "kind": "pin",
+        "componentId": "dip_a",
+        "pinId": "s3"
+      },
+      "end": {
+        "kind": "pin",
+        "componentId": "ic_add4",
+        "pinId": "a4_a3"
+      }
+    },
+    {
+      "id": "w_a2",
+      "points": [
+        {
+          "x": 160,
+          "y": 120
+        },
+        {
+          "x": 190,
+          "y": 120
+        },
+        {
+          "x": 190,
+          "y": 160
+        },
+        {
+          "x": 300,
+          "y": 160
+        }
+      ],
+      "start": {
+        "kind": "pin",
+        "componentId": "dip_a",
+        "pinId": "s2"
+      },
+      "end": {
+        "kind": "pin",
+        "componentId": "ic_add4",
+        "pinId": "a4_a2"
+      }
+    },
+    {
+      "id": "w_a1",
+      "points": [
+        {
+          "x": 160,
+          "y": 100
+        },
+        {
+          "x": 200,
+          "y": 100
+        },
+        {
+          "x": 200,
+          "y": 180
+        },
+        {
+          "x": 300,
+          "y": 180
+        }
+      ],
+      "start": {
+        "kind": "pin",
+        "componentId": "dip_a",
+        "pinId": "s1"
+      },
+      "end": {
+        "kind": "pin",
+        "componentId": "ic_add4",
+        "pinId": "a4_a1"
+      }
+    },
+    {
+      "id": "w_a0",
+      "points": [
+        {
+          "x": 160,
+          "y": 80
+        },
+        {
+          "x": 210,
+          "y": 80
+        },
+        {
+          "x": 210,
+          "y": 200
+        },
+        {
+          "x": 300,
+          "y": 200
+        }
+      ],
+      "start": {
+        "kind": "pin",
+        "componentId": "dip_a",
+        "pinId": "s0"
+      },
+      "end": {
+        "kind": "pin",
+        "componentId": "ic_add4",
+        "pinId": "a4_a0"
+      }
+    },
+    {
+      "id": "w_b3",
+      "points": [
+        {
+          "x": 160,
+          "y": 280
+        },
+        {
+          "x": 220,
+          "y": 280
+        },
+        {
+          "x": 220,
+          "y": 220
+        },
+        {
+          "x": 300,
+          "y": 220
+        }
+      ],
+      "start": {
+        "kind": "pin",
+        "componentId": "dip_b",
+        "pinId": "s3"
+      },
+      "end": {
+        "kind": "pin",
+        "componentId": "ic_add4",
+        "pinId": "a4_b3"
+      }
+    },
+    {
+      "id": "w_b2",
+      "points": [
+        {
+          "x": 160,
+          "y": 260
+        },
+        {
+          "x": 230,
+          "y": 260
+        },
+        {
+          "x": 230,
+          "y": 240
+        },
+        {
+          "x": 300,
+          "y": 240
+        }
+      ],
+      "start": {
+        "kind": "pin",
+        "componentId": "dip_b",
+        "pinId": "s2"
+      },
+      "end": {
+        "kind": "pin",
+        "componentId": "ic_add4",
+        "pinId": "a4_b2"
+      }
+    },
+    {
+      "id": "w_b1",
+      "points": [
+        {
+          "x": 160,
+          "y": 240
+        },
+        {
+          "x": 240,
+          "y": 240
+        },
+        {
+          "x": 240,
+          "y": 260
+        },
+        {
+          "x": 300,
+          "y": 260
+        }
+      ],
+      "start": {
+        "kind": "pin",
+        "componentId": "dip_b",
+        "pinId": "s1"
+      },
+      "end": {
+        "kind": "pin",
+        "componentId": "ic_add4",
+        "pinId": "a4_b1"
+      }
+    },
+    {
+      "id": "w_b0",
+      "points": [
+        {
+          "x": 160,
+          "y": 220
+        },
+        {
+          "x": 250,
+          "y": 220
+        },
+        {
+          "x": 250,
+          "y": 280
+        },
+        {
+          "x": 300,
+          "y": 280
+        }
+      ],
+      "start": {
+        "kind": "pin",
+        "componentId": "dip_b",
+        "pinId": "s0"
+      },
+      "end": {
+        "kind": "pin",
+        "componentId": "ic_add4",
+        "pinId": "a4_b0"
+      }
+    },
+    {
+      "id": "w_cin",
+      "points": [
+        {
+          "x": 140,
+          "y": 360
+        },
+        {
+          "x": 260,
+          "y": 360
+        },
+        {
+          "x": 260,
+          "y": 300
+        },
+        {
+          "x": 300,
+          "y": 300
+        }
+      ],
+      "start": {
+        "kind": "pin",
+        "componentId": "sw_cin",
+        "pinId": "out"
+      },
+      "end": {
+        "kind": "pin",
+        "componentId": "ic_add4",
+        "pinId": "a4_cin"
+      }
+    },
+    {
+      "id": "w_cout_led",
+      "points": [
+        {
+          "x": 400,
+          "y": 220
+        },
+        {
+          "x": 480,
+          "y": 220
+        },
+        {
+          "x": 480,
+          "y": 300
+        },
+        {
+          "x": 560,
+          "y": 300
+        }
+      ],
+      "start": {
+        "kind": "pin",
+        "componentId": "ic_add4",
+        "pinId": "a4_cout"
+      },
+      "end": {
+        "kind": "pin",
+        "componentId": "led_cout",
+        "pinId": "in0"
+      }
+    },
+    {
+      "id": "w_d1_3",
+      "points": [
+        {
+          "x": 140,
+          "y": 440
+        },
+        {
+          "x": 460,
+          "y": 440
+        },
+        {
+          "x": 460,
+          "y": 380
+        },
+        {
+          "x": 580,
+          "y": 380
+        },
+        {
+          "x": 580,
+          "y": 220
+        }
+      ],
+      "start": {
+        "kind": "pin",
+        "componentId": "gnd_pad",
+        "pinId": "out"
+      },
+      "end": {
+        "kind": "pin",
+        "componentId": "seg2",
+        "pinId": "d1_3"
+      }
+    },
+    {
+      "id": "w_d1_2",
+      "points": [
+        {
+          "x": 140,
+          "y": 440
+        },
+        {
+          "x": 468,
+          "y": 440
+        },
+        {
+          "x": 468,
+          "y": 392
+        },
+        {
+          "x": 600,
+          "y": 392
+        },
+        {
+          "x": 600,
+          "y": 220
+        }
+      ],
+      "start": {
+        "kind": "pin",
+        "componentId": "gnd_pad",
+        "pinId": "out"
+      },
+      "end": {
+        "kind": "pin",
+        "componentId": "seg2",
+        "pinId": "d1_2"
+      }
+    },
+    {
+      "id": "w_d1_1",
+      "points": [
+        {
+          "x": 140,
+          "y": 440
+        },
+        {
+          "x": 476,
+          "y": 440
+        },
+        {
+          "x": 476,
+          "y": 404
+        },
+        {
+          "x": 620,
+          "y": 404
+        },
+        {
+          "x": 620,
+          "y": 220
+        }
+      ],
+      "start": {
+        "kind": "pin",
+        "componentId": "gnd_pad",
+        "pinId": "out"
+      },
+      "end": {
+        "kind": "pin",
+        "componentId": "seg2",
+        "pinId": "d1_1"
+      }
+    },
+    {
+      "id": "w_d1_0",
+      "points": [
+        {
+          "x": 400,
+          "y": 220
+        },
+        {
+          "x": 484,
+          "y": 220
+        },
+        {
+          "x": 484,
+          "y": 416
+        },
+        {
+          "x": 640,
+          "y": 416
+        },
+        {
+          "x": 640,
+          "y": 220
+        }
+      ],
+      "start": {
+        "kind": "pin",
+        "componentId": "ic_add4",
+        "pinId": "a4_cout"
+      },
+      "end": {
+        "kind": "pin",
+        "componentId": "seg2",
+        "pinId": "d1_0"
+      }
+    },
+    {
+      "id": "w_d0_3",
+      "points": [
+        {
+          "x": 400,
+          "y": 140
+        },
+        {
+          "x": 492,
+          "y": 140
+        },
+        {
+          "x": 492,
+          "y": 428
+        },
+        {
+          "x": 680,
+          "y": 428
+        },
+        {
+          "x": 680,
+          "y": 220
+        }
+      ],
+      "start": {
+        "kind": "pin",
+        "componentId": "ic_add4",
+        "pinId": "a4_s3"
+      },
+      "end": {
+        "kind": "pin",
+        "componentId": "seg2",
+        "pinId": "d0_3"
+      }
+    },
+    {
+      "id": "w_d0_2",
+      "points": [
+        {
+          "x": 400,
+          "y": 160
+        },
+        {
+          "x": 500,
+          "y": 160
+        },
+        {
+          "x": 500,
+          "y": 440
+        },
+        {
+          "x": 700,
+          "y": 440
+        },
+        {
+          "x": 700,
+          "y": 220
+        }
+      ],
+      "start": {
+        "kind": "pin",
+        "componentId": "ic_add4",
+        "pinId": "a4_s2"
+      },
+      "end": {
+        "kind": "pin",
+        "componentId": "seg2",
+        "pinId": "d0_2"
+      }
+    },
+    {
+      "id": "w_d0_1",
+      "points": [
+        {
+          "x": 400,
+          "y": 180
+        },
+        {
+          "x": 508,
+          "y": 180
+        },
+        {
+          "x": 508,
+          "y": 452
+        },
+        {
+          "x": 720,
+          "y": 452
+        },
+        {
+          "x": 720,
+          "y": 220
+        }
+      ],
+      "start": {
+        "kind": "pin",
+        "componentId": "ic_add4",
+        "pinId": "a4_s1"
+      },
+      "end": {
+        "kind": "pin",
+        "componentId": "seg2",
+        "pinId": "d0_1"
+      }
+    },
+    {
+      "id": "w_d0_0",
+      "points": [
+        {
+          "x": 400,
+          "y": 200
+        },
+        {
+          "x": 516,
+          "y": 200
+        },
+        {
+          "x": 516,
+          "y": 464
+        },
+        {
+          "x": 740,
+          "y": 464
+        },
+        {
+          "x": 740,
+          "y": 220
+        }
+      ],
+      "start": {
+        "kind": "pin",
+        "componentId": "ic_add4",
+        "pinId": "a4_s0"
+      },
+      "end": {
+        "kind": "pin",
+        "componentId": "seg2",
+        "pinId": "d0_0"
+      }
+    }
+  ]
+}

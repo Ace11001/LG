@@ -80,7 +80,7 @@ export function computeCircuitBounds(doc: CircuitDocument): {
   let maxY = -Infinity;
 
   for (const c of doc.components) {
-    const b = getComponentBounds(c);
+    const b = getComponentBounds(c, doc.subcircuits);
     minX = Math.min(minX, b.x);
     minY = Math.min(minY, b.y);
     maxX = Math.max(maxX, b.x + b.width);

@@ -26,6 +26,10 @@ import {
   Table2,
   Activity,
   Route,
+  Plus,
+  Boxes,
+  Bookmark,
+  Pencil,
 } from 'lucide-react';
 import type {
   CircuitDocument,
@@ -36,10 +40,26 @@ import type {
   NetSnapshot,
   Point,
   Rotation,
+  SubcircuitDef,
   Wire,
 } from './core/types';
 import { LOGIC_COLORS, pinKey } from './core/types';
-import { COMPONENT_DEFS, COMPONENT_LIST, getPinWorldPosition } from './core/components';
+import {
+  COMPONENT_DEFS,
+  COMPONENT_LIST,
+  getComponentPins,
+  getPinWorldPosition,
+} from './core/components';
+import {
+  collectSubcircuitClosure,
+  countSubcircuitUsages,
+  deleteSubcircuitFromLibrary,
+  getSubcircuitShortName,
+  loadLibrarySubcircuits,
+  removeSubcircuitFromDoc,
+  saveSubcircuitToLibrary,
+  wouldCreateCycle,
+} from './core/subcircuits';
 import { SimulationEngine } from './core/engine';
 import { simplifyPolyline } from './core/geometry';
 import { createStarterCircuit } from './core/starterCircuit';
@@ -95,17 +115,38 @@ function createBlankCircuit(mode: CircuitMode = 'standard'): CircuitDocument {
     mode,
     components: [],
     wires: [],
+    subcircuits: {},
   };
+}
+
+interface NavFrame {
+  subcircuitId: string;
+  /** Set when opened by double-clicking a specific instance (for live wire view) */
+  instanceId?: string;
+}
+
+function getTargetScope(
+  root: CircuitDocument,
+  navStack: NavFrame[],
+): { components: ComponentInstance[]; wires: Wire[] } | null {
+  if (navStack.length === 0) return root;
+  const activeId = navStack[navStack.length - 1].subcircuitId;
+  return root.subcircuits?.[activeId] ?? null;
 }
 
 export function App() {
   const [doc, setDoc] = useState<CircuitDocument>(() => createBlankCircuit());
+  const [navStack, setNavStack] = useState<NavFrame[]>([]);
+  const [librarySubs, setLibrarySubs] = useState<Record<string, SubcircuitDef>>(() =>
+    loadLibrarySubcircuits(),
+  );
   const [history, setHistory] = useState<CircuitDocument[]>([]);
   const [future, setFuture] = useState<CircuitDocument[]>([]);
   const [selectedCompIds, setSelectedCompIds] = useState<Set<string>>(new Set());
   const [selectedWireIds, setSelectedWireIds] = useState<Set<string>>(new Set());
   const [camera, setCamera] = useState<Camera>({ x: 0, y: 0, zoom: 1 });
   const [toolMode, setToolMode] = useState<'select' | 'pan'>('select');
+  const [subNotice, setSubNotice] = useState<string | null>(null);
 
   const [isRunning, setIsRunning] = useState(true);
   const [simSpeed, setSimSpeed] = useState(1);
@@ -127,17 +168,47 @@ export function App() {
   );
   const mode: CircuitMode = doc.mode ?? 'standard';
   const activeCategories = mode === '74hc' ? HC74_CATEGORIES : STANDARD_CATEGORIES;
+  const activeNav = navStack.length > 0 ? navStack[navStack.length - 1] : null;
+  const activeSubDef = activeNav ? doc.subcircuits?.[activeNav.subcircuitId] : undefined;
+  const isLiveInstanceView =
+    navStack.length > 0 && navStack.every((f) => Boolean(f.instanceId));
+
+  // The document currently shown & edited on the canvas (Main or active Subcircuit)
+  const activeDoc = useMemo<CircuitDocument>(() => {
+    if (!activeSubDef) return doc;
+    return {
+      version: doc.version,
+      name: activeSubDef.name,
+      mode: activeSubDef.mode,
+      components: activeSubDef.components,
+      wires: activeSubDef.wires,
+      subcircuits: doc.subcircuits,
+    };
+  }, [doc, activeSubDef]);
+
+  const showNotice = useCallback((msg: string) => {
+    setSubNotice(msg);
+    window.setTimeout(() => {
+      setSubNotice((curr) => (curr === msg ? null : curr));
+    }, 2600);
+  }, []);
 
   const handleSwitchMode = (nextMode: CircuitMode) => {
     if (nextMode === mode) return;
-    if (doc.components.length > 0 || doc.wires.length > 0) {
+    if (
+      doc.components.length > 0 ||
+      doc.wires.length > 0 ||
+      Object.keys(doc.subcircuits ?? {}).length > 0
+    ) {
       const ok = window.confirm(
         `Switch to ${nextMode === '74hc' ? '74HC' : 'Standard'} mode? This will start a fresh blank canvas so Standard and 74HC parts stay separated.`,
       );
       if (!ok) return;
     }
     engineRef.current.reset();
+    standaloneEngineRef.current.reset();
     setDoc(createBlankCircuit(nextMode));
+    setNavStack([]);
     setHistory([]);
     setFuture([]);
     setSelectedCompIds(new Set());
@@ -157,19 +228,60 @@ export function App() {
   };
 
   const engineRef = useRef(new SimulationEngine());
+  const standaloneEngineRef = useRef(new SimulationEngine());
   const clockPhaseRef = useRef<Map<string, number>>(new Map());
   const clipboardRef = useRef<ClipboardData | null>(null);
   const docRef = useRef(doc);
   docRef.current = doc;
+  const activeDocRef = useRef(activeDoc);
+  activeDocRef.current = activeDoc;
+  const navStackRef = useRef(navStack);
+  navStackRef.current = navStack;
 
   const [snapshot, setSnapshot] = useState<NetSnapshot>(() =>
     engineRef.current.settle(doc),
   );
 
-  // Re-settle whenever the document changes
+  const computeDisplayedSnapshot = useCallback(
+    (rootDoc: CircuitDocument, stack: NavFrame[]): NetSnapshot => {
+      const mainSnap = engineRef.current.settle(rootDoc);
+      if (stack.length === 0) return mainSnap;
+      const allLive = stack.every((f) => Boolean(f.instanceId));
+      if (allLive) {
+        const path = stack.map((f) => f.instanceId!);
+        const childSnap = engineRef.current.getChildSnapshotByPath(path);
+        if (childSnap) return childSnap;
+      }
+      const activeId = stack[stack.length - 1].subcircuitId;
+      const sub = rootDoc.subcircuits?.[activeId];
+      if (!sub) return mainSnap;
+      return standaloneEngineRef.current.settle({
+        version: 1,
+        name: sub.name,
+        mode: sub.mode,
+        components: sub.components,
+        wires: sub.wires,
+        subcircuits: rootDoc.subcircuits,
+      });
+    },
+    [],
+  );
+
+  // Re-settle whenever the document or navigation stack changes
   useEffect(() => {
-    setSnapshot(engineRef.current.settle(doc));
-  }, [doc]);
+    setSnapshot(computeDisplayedSnapshot(doc, navStack));
+  }, [doc, navStack, computeDisplayedSnapshot]);
+
+  // If the active subcircuit gets deleted (e.g. via Undo), pop back cleanly
+  useEffect(() => {
+    if (navStack.length === 0) return;
+    const valid = navStack.every((f) => Boolean(doc.subcircuits?.[f.subcircuitId]));
+    if (!valid) {
+      setNavStack((prev) => prev.filter((f) => Boolean(doc.subcircuits?.[f.subcircuitId])));
+      setSelectedCompIds(new Set());
+      setSelectedWireIds(new Set());
+    }
+  }, [doc.subcircuits, navStack]);
 
   // Record waveform samples when snapshot advances (capped at 64 samples per channel)
   useEffect(() => {
@@ -223,11 +335,11 @@ export function App() {
 
       if (toToggle.length > 0) {
         engineRef.current.toggleClocks(docRef.current, toToggle);
-        setSnapshot(engineRef.current.settle(docRef.current));
+        setSnapshot(computeDisplayedSnapshot(docRef.current, navStackRef.current));
       }
     }, TICK_MS);
     return () => window.clearInterval(timer);
-  }, [isRunning, simSpeed]);
+  }, [isRunning, simSpeed, computeDisplayedSnapshot]);
 
   const commitDoc = useCallback((updater: (draft: CircuitDocument) => void) => {
     setDoc((prev) => {
@@ -238,6 +350,30 @@ export function App() {
       return next;
     });
   }, []);
+
+  /** Mutates the active canvas scope (Main or currently open Subcircuit) with Undo history */
+  const commitActive = useCallback(
+    (updater: (scope: { components: ComponentInstance[]; wires: Wire[] }, root: CircuitDocument) => void) => {
+      commitDoc((draft) => {
+        const scope = getTargetScope(draft, navStackRef.current);
+        if (scope) updater(scope, draft);
+      });
+    },
+    [commitDoc],
+  );
+
+  /** Live-mutates the active canvas scope without pushing an Undo frame (for dragging) */
+  const updateActiveLive = useCallback(
+    (updater: (scope: { components: ComponentInstance[]; wires: Wire[] }, root: CircuitDocument) => void) => {
+      setDoc((prev) => {
+        const next = cloneDoc(prev);
+        const scope = getTargetScope(next, navStackRef.current);
+        if (scope) updater(scope, next);
+        return next;
+      });
+    },
+    [],
+  );
 
   const handleUndo = useCallback(() => {
     setHistory((h) => {
@@ -261,9 +397,9 @@ export function App() {
 
   const handleDeleteSelected = useCallback(() => {
     if (selectedCompIds.size === 0 && selectedWireIds.size === 0) return;
-    commitDoc((draft) => {
-      draft.components = draft.components.filter((c) => !selectedCompIds.has(c.id));
-      draft.wires = draft.wires.filter((w) => {
+    commitActive((scope) => {
+      scope.components = scope.components.filter((c) => !selectedCompIds.has(c.id));
+      scope.wires = scope.wires.filter((w) => {
         if (selectedWireIds.has(w.id)) return false;
         if (w.start.componentId && selectedCompIds.has(w.start.componentId)) return false;
         if (w.end.componentId && selectedCompIds.has(w.end.componentId)) return false;
@@ -272,49 +408,75 @@ export function App() {
     });
     setSelectedCompIds(new Set());
     setSelectedWireIds(new Set());
-  }, [selectedCompIds, selectedWireIds, commitDoc]);
+  }, [selectedCompIds, selectedWireIds, commitActive]);
 
   const handleRotateSelected = useCallback(() => {
     if (selectedCompIds.size === 0) return;
-    commitDoc((draft) => {
-      for (const comp of draft.components) {
+    commitActive((scope, root) => {
+      for (const comp of scope.components) {
         if (!selectedCompIds.has(comp.id)) continue;
         comp.rotation = ((comp.rotation + 90) % 360) as Rotation;
       }
       // Keep attached wire endpoints pinned to rotated pins
-      const compMap = new Map(draft.components.map((c) => [c.id, c]));
-      for (const wire of draft.wires) {
+      const compMap = new Map(scope.components.map((c) => [c.id, c]));
+      for (const wire of scope.wires) {
         if (wire.start.kind === 'pin' && wire.start.componentId && wire.start.pinId) {
           const c = compMap.get(wire.start.componentId);
-          const p = c && COMPONENT_DEFS[c.type].getPins(c.props).find((x) => x.id === wire.start.pinId);
+          const p = c && getComponentPins(c, root.subcircuits).find((x) => x.id === wire.start.pinId);
           if (c && p && wire.points.length > 0) {
-            wire.points[0] = getPinWorldPosition(c, p);
+            wire.points[0] = getPinWorldPosition(c, p, root.subcircuits);
           }
         }
         if (wire.end.kind === 'pin' && wire.end.componentId && wire.end.pinId) {
           const c = compMap.get(wire.end.componentId);
-          const p = c && COMPONENT_DEFS[c.type].getPins(c.props).find((x) => x.id === wire.end.pinId);
+          const p = c && getComponentPins(c, root.subcircuits).find((x) => x.id === wire.end.pinId);
           if (c && p && wire.points.length > 0) {
-            wire.points[wire.points.length - 1] = getPinWorldPosition(c, p);
+            wire.points[wire.points.length - 1] = getPinWorldPosition(c, p, root.subcircuits);
           }
         }
         wire.points = simplifyPolyline(wire.points);
       }
     });
-  }, [selectedCompIds, commitDoc]);
+  }, [selectedCompIds, commitActive]);
 
   const handleCopy = useCallback(() => {
-    const data = copySelection(docRef.current, selectedCompIds, selectedWireIds);
+    const data = copySelection(activeDocRef.current, selectedCompIds, selectedWireIds);
     if (data) clipboardRef.current = data;
   }, [selectedCompIds, selectedWireIds]);
 
   const handlePaste = useCallback(() => {
     const clip = clipboardRef.current;
     if (!clip) return;
-    const pasted = pasteClipboard(clip, { x: 40, y: 40 }, nextCompId, nextWireId);
-    commitDoc((draft) => {
-      draft.components.push(...pasted.components);
-      draft.wires.push(...pasted.wires);
+    // Prevent pasting SUB_IN/SUB_OUT onto Main canvas or pasting a cyclic subcircuit
+    const activeSubId = navStackRef.current[navStackRef.current.length - 1]?.subcircuitId;
+    const filteredComps = clip.components.filter((c) => {
+      if (!activeSubId && (c.type === 'SUB_IN' || c.type === 'SUB_OUT')) return false;
+      if (
+        activeSubId &&
+        c.type === 'SUBCIRCUIT' &&
+        c.props.subcircuitId &&
+        wouldCreateCycle(docRef.current.subcircuits, activeSubId, c.props.subcircuitId)
+      ) {
+        return false;
+      }
+      return true;
+    });
+    if (filteredComps.length === 0) return;
+    const allowedIds = new Set(filteredComps.map((c) => c.id));
+    const filteredWires = clip.wires.filter(
+      (w) =>
+        (!w.start.componentId || allowedIds.has(w.start.componentId)) &&
+        (!w.end.componentId || allowedIds.has(w.end.componentId)),
+    );
+    const pasted = pasteClipboard(
+      { components: filteredComps, wires: filteredWires },
+      { x: 40, y: 40 },
+      nextCompId,
+      nextWireId,
+    );
+    commitActive((scope) => {
+      scope.components.push(...pasted.components);
+      scope.wires.push(...pasted.wires);
     });
     setSelectedCompIds(new Set(pasted.components.map((c) => c.id)));
     setSelectedWireIds(new Set(pasted.wires.map((w) => w.id)));
@@ -323,27 +485,27 @@ export function App() {
       components: pasted.components.map((c) => structuredClone(c)),
       wires: pasted.wires.map((w) => structuredClone(w)),
     };
-  }, [commitDoc]);
+  }, [commitActive]);
 
   const handleDuplicate = useCallback(() => {
-    const data = copySelection(docRef.current, selectedCompIds, selectedWireIds);
+    const data = copySelection(activeDocRef.current, selectedCompIds, selectedWireIds);
     if (!data) return;
     const pasted = pasteClipboard(data, { x: 40, y: 40 }, nextCompId, nextWireId);
-    commitDoc((draft) => {
-      draft.components.push(...pasted.components);
-      draft.wires.push(...pasted.wires);
+    commitActive((scope) => {
+      scope.components.push(...pasted.components);
+      scope.wires.push(...pasted.wires);
     });
     setSelectedCompIds(new Set(pasted.components.map((c) => c.id)));
     setSelectedWireIds(new Set(pasted.wires.map((w) => w.id)));
-  }, [selectedCompIds, selectedWireIds, commitDoc]);
+  }, [selectedCompIds, selectedWireIds, commitActive]);
 
   const handleSelectAll = useCallback(() => {
-    setSelectedCompIds(new Set(docRef.current.components.map((c) => c.id)));
-    setSelectedWireIds(new Set(docRef.current.wires.map((w) => w.id)));
+    setSelectedCompIds(new Set(activeDocRef.current.components.map((c) => c.id)));
+    setSelectedWireIds(new Set(activeDocRef.current.wires.map((w) => w.id)));
   }, []);
 
   const handleFitToView = useCallback(() => {
-    const bounds = computeCircuitBounds(docRef.current);
+    const bounds = computeCircuitBounds(activeDocRef.current);
     if (!bounds) {
       setCamera({ x: 0, y: 0, zoom: 1 });
       return;
@@ -431,7 +593,7 @@ export function App() {
       let attempts = 0;
       while (
         attempts < 20 &&
-        docRef.current.components.some((c) => c.x === x && c.y === y)
+        activeDocRef.current.components.some((c) => c.x === x && c.y === y)
       ) {
         x += 20;
         y += 20;
@@ -447,18 +609,170 @@ export function App() {
       rotation: 0,
       props: structuredClone(def.defaultProps),
     };
-    commitDoc((draft) => {
-      draft.components.push(comp);
+    commitActive((scope) => {
+      scope.components.push(comp);
     });
     setSelectedCompIds(new Set([comp.id]));
     setSelectedWireIds(new Set());
   };
 
+  const handleNewSubcircuit = () => {
+    const existingCount = Object.keys(docRef.current.subcircuits ?? {}).length;
+    const subId = `sub_${Date.now().toString(36)}_${compCounter++}`;
+    const name = `IC ${existingCount + 1}`;
+    const shortName = `IC${existingCount + 1}`;
+    const inId = nextCompId('SUB_IN');
+    const outId = nextCompId('SUB_OUT');
+    const newSub: SubcircuitDef = {
+      id: subId,
+      name,
+      shortName,
+      mode,
+      description: 'Custom reusable subcircuit.',
+      components: [
+        { id: inId, type: 'SUB_IN', x: 80, y: 160, rotation: 0, props: { label: 'A', value: 0 } },
+        { id: outId, type: 'SUB_OUT', x: 380, y: 160, rotation: 0, props: { label: 'Q' } },
+      ],
+      wires: [],
+    };
+    commitDoc((draft) => {
+      if (!draft.subcircuits) draft.subcircuits = {};
+      draft.subcircuits[subId] = newSub;
+    });
+    setNavStack((prev) => [...prev, { subcircuitId: subId }]);
+    setSelectedCompIds(new Set());
+    setSelectedWireIds(new Set());
+    setCamera({ x: 0, y: 0, zoom: 1 });
+    showNotice(`Created subcircuit "${name}"`);
+  };
+
+  const handleOpenSubcircuit = (subcircuitId: string, instanceId?: string) => {
+    // If opening from global library, copy into project first
+    if (!docRef.current.subcircuits?.[subcircuitId]) {
+      const libSub = librarySubs[subcircuitId];
+      if (!libSub) return;
+      const closure = collectSubcircuitClosure(librarySubs, subcircuitId);
+      commitDoc((draft) => {
+        if (!draft.subcircuits) draft.subcircuits = {};
+        for (const [id, def] of Object.entries(closure)) {
+          if (!draft.subcircuits[id]) draft.subcircuits[id] = def;
+        }
+      });
+    }
+    setNavStack((prev) => {
+      if (instanceId) return [...prev, { subcircuitId, instanceId }];
+      return [{ subcircuitId }];
+    });
+    setSelectedCompIds(new Set());
+    setSelectedWireIds(new Set());
+    setCamera({ x: 0, y: 0, zoom: 1 });
+  };
+
+  const handleAddSubcircuitInstance = (subcircuitId: string, worldPos?: Point) => {
+    const activeSubId = navStackRef.current[navStackRef.current.length - 1]?.subcircuitId;
+    const mergedLookup: Record<string, SubcircuitDef> = {
+      ...librarySubs,
+      ...(docRef.current.subcircuits ?? {}),
+    };
+    if (activeSubId && wouldCreateCycle(mergedLookup, activeSubId, subcircuitId)) {
+      showNotice('Cannot place subcircuit inside itself (would create a cycle).');
+      return;
+    }
+
+    const def = mergedLookup[subcircuitId];
+    if (!def) return;
+
+    let x = worldPos ? worldPos.x : Math.round((240 - camera.x) / camera.zoom / 20) * 20;
+    let y = worldPos ? worldPos.y : Math.round((200 - camera.y) / camera.zoom / 20) * 20;
+    if (!worldPos) {
+      let attempts = 0;
+      while (
+        attempts < 20 &&
+        activeDocRef.current.components.some((c) => c.x === x && c.y === y)
+      ) {
+        x += 20;
+        y += 20;
+        attempts++;
+      }
+    }
+
+    const comp: ComponentInstance = {
+      id: nextCompId('SUBCIRCUIT'),
+      type: 'SUBCIRCUIT',
+      x,
+      y,
+      rotation: 0,
+      props: { subcircuitId },
+    };
+
+    const closure = collectSubcircuitClosure(mergedLookup, subcircuitId);
+    commitDoc((draft) => {
+      if (!draft.subcircuits) draft.subcircuits = {};
+      for (const [id, subDef] of Object.entries(closure)) {
+        if (!draft.subcircuits[id]) {
+          draft.subcircuits[id] = subDef;
+        }
+      }
+      const scope = getTargetScope(draft, navStackRef.current);
+      if (scope) scope.components.push(comp);
+    });
+    setSelectedCompIds(new Set([comp.id]));
+    setSelectedWireIds(new Set());
+  };
+
+  const handleSaveSubcircuitToLibrary = (subcircuitId: string) => {
+    const sub = docRef.current.subcircuits?.[subcircuitId];
+    if (!sub) return;
+    const nextLib = saveSubcircuitToLibrary(sub, docRef.current.subcircuits);
+    setLibrarySubs(nextLib);
+    showNotice(`Saved "${sub.name}" to global IC library`);
+  };
+
+  const handleDeleteSubcircuit = (subcircuitId: string) => {
+    const sub = docRef.current.subcircuits?.[subcircuitId];
+    if (!sub) return;
+    const usages = countSubcircuitUsages(docRef.current, subcircuitId);
+    const msg =
+      usages > 0
+        ? `Delete "${sub.name}" from this project? It is currently used ${usages} time${usages === 1 ? '' : 's'} and those instances (and attached wires) will be removed.`
+        : `Delete "${sub.name}" from this project?`;
+    if (!window.confirm(msg)) return;
+    commitDoc((draft) => {
+      removeSubcircuitFromDoc(draft, subcircuitId);
+    });
+    setNavStack((prev) => prev.filter((f) => f.subcircuitId !== subcircuitId));
+    setSelectedCompIds(new Set());
+    setSelectedWireIds(new Set());
+    showNotice(`Deleted "${sub.name}" from project`);
+  };
+
+  const handleDeleteLibrarySubcircuit = (subcircuitId: string) => {
+    const sub = librarySubs[subcircuitId];
+    if (!sub) return;
+    if (!window.confirm(`Remove "${sub.name}" from your global browser IC library?`)) return;
+    const nextLib = deleteSubcircuitFromLibrary(subcircuitId);
+    setLibrarySubs(nextLib);
+    showNotice(`Removed "${sub.name}" from global library`);
+  };
+
+  const handleDoubleClickComponent = useCallback(
+    (comp: ComponentInstance) => {
+      if (comp.type === 'SUBCIRCUIT' && comp.props.subcircuitId) {
+        handleOpenSubcircuit(comp.props.subcircuitId, comp.id);
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [librarySubs],
+  );
+
   const handleMoveComponents = useCallback(
     (positions: Record<string, Point>, commitHistory: boolean) => {
-      const apply = (draft: CircuitDocument) => {
+      const apply = (
+        scope: { components: ComponentInstance[]; wires: Wire[] },
+        root: CircuitDocument,
+      ) => {
         const compMap = new Map<string, ComponentInstance>();
-        for (const comp of draft.components) {
+        for (const comp of scope.components) {
           const p = positions[comp.id];
           if (p) {
             comp.x = p.x;
@@ -467,14 +781,14 @@ export function App() {
           compMap.set(comp.id, comp);
         }
         // Keep wire endpoints attached to moved component pins
-        for (const wire of draft.wires) {
+        for (const wire of scope.wires) {
           let changed = false;
           if (wire.start.kind === 'pin' && wire.start.componentId && wire.start.pinId) {
             const c = compMap.get(wire.start.componentId);
             const pin =
-              c && COMPONENT_DEFS[c.type].getPins(c.props).find((x) => x.id === wire.start.pinId);
+              c && getComponentPins(c, root.subcircuits).find((x) => x.id === wire.start.pinId);
             if (c && pin && positions[c.id]) {
-              const newPos = getPinWorldPosition(c, pin);
+              const newPos = getPinWorldPosition(c, pin, root.subcircuits);
               wire.points[0] = newPos;
               changed = true;
             }
@@ -482,9 +796,9 @@ export function App() {
           if (wire.end.kind === 'pin' && wire.end.componentId && wire.end.pinId) {
             const c = compMap.get(wire.end.componentId);
             const pin =
-              c && COMPONENT_DEFS[c.type].getPins(c.props).find((x) => x.id === wire.end.pinId);
+              c && getComponentPins(c, root.subcircuits).find((x) => x.id === wire.end.pinId);
             if (c && pin && positions[c.id]) {
-              const newPos = getPinWorldPosition(c, pin);
+              const newPos = getPinWorldPosition(c, pin, root.subcircuits);
               wire.points[wire.points.length - 1] = newPos;
               changed = true;
             }
@@ -496,81 +810,91 @@ export function App() {
       };
 
       if (commitHistory) {
-        commitDoc(apply);
+        commitActive(apply);
       } else {
-        setDoc((prev) => {
-          const next = cloneDoc(prev);
-          apply(next);
-          return next;
-        });
+        updateActiveLive(apply);
       }
     },
-    [commitDoc],
+    [commitActive, updateActiveLive],
   );
 
-  const handleToggleSwitch = useCallback((id: string) => {
-    setDoc((prev) => {
-      const next = cloneDoc(prev);
-      const comp = next.components.find((c) => c.id === id);
-      if (comp && comp.type === 'SWITCH') {
-        comp.props.value = comp.props.value === 1 ? 0 : 1;
-      }
-      return next;
-    });
-  }, []);
+  const handleToggleSwitch = useCallback(
+    (id: string) => {
+      updateActiveLive((scope) => {
+        const comp = scope.components.find((c) => c.id === id);
+        if (comp && comp.type === 'SWITCH') {
+          comp.props.value = comp.props.value === 1 ? 0 : 1;
+        }
+      });
+    },
+    [updateActiveLive],
+  );
 
-  const handleToggleDipBit = useCallback((id: string, bitIndex: number) => {
-    setDoc((prev) => {
-      const next = cloneDoc(prev);
-      const comp = next.components.find((c) => c.id === id);
-      if (comp && (comp.type === 'DIP_SW_4' || comp.type === 'DIP_SW_8')) {
-        const count = comp.type === 'DIP_SW_4' ? 4 : 8;
-        const bits = comp.props.bits
-          ? [...comp.props.bits]
-          : Array.from({ length: count }, () => 0 as 0 | 1);
-        bits[bitIndex] = bits[bitIndex] === 1 ? 0 : 1;
-        comp.props.bits = bits;
+  const handleToggleSubIn = useCallback(
+    (id: string) => {
+      // Only allow manual toggling when testing standalone (not live instance view)
+      if (navStackRef.current.length > 0 && navStackRef.current.every((f) => Boolean(f.instanceId))) {
+        showNotice('Live instance view: toggle inputs in the parent circuit.');
+        return;
       }
-      return next;
-    });
-  }, []);
+      updateActiveLive((scope) => {
+        const comp = scope.components.find((c) => c.id === id);
+        if (comp && comp.type === 'SUB_IN') {
+          comp.props.value = comp.props.value === 1 ? 0 : 1;
+        }
+      });
+    },
+    [updateActiveLive, showNotice],
+  );
 
-  const handleSetButton = useCallback((id: string, value: 0 | 1) => {
-    setDoc((prev) => {
-      const next = cloneDoc(prev);
-      const comp = next.components.find((c) => c.id === id);
-      if (comp && comp.type === 'BUTTON') {
-        comp.props.value = value;
-      }
-      return next;
-    });
-  }, []);
+  const handleToggleDipBit = useCallback(
+    (id: string, bitIndex: number) => {
+      updateActiveLive((scope) => {
+        const comp = scope.components.find((c) => c.id === id);
+        if (comp && (comp.type === 'DIP_SW_4' || comp.type === 'DIP_SW_8')) {
+          const count = comp.type === 'DIP_SW_4' ? 4 : 8;
+          const bits = comp.props.bits
+            ? [...comp.props.bits]
+            : Array.from({ length: count }, () => 0 as 0 | 1);
+          bits[bitIndex] = bits[bitIndex] === 1 ? 0 : 1;
+          comp.props.bits = bits;
+        }
+      });
+    },
+    [updateActiveLive],
+  );
+
+  const handleSetButton = useCallback(
+    (id: string, value: 0 | 1) => {
+      updateActiveLive((scope) => {
+        const comp = scope.components.find((c) => c.id === id);
+        if (comp && comp.type === 'BUTTON') {
+          comp.props.value = value;
+        }
+      });
+    },
+    [updateActiveLive],
+  );
 
   const handleAddWire = useCallback(
     (wire: Wire) => {
-      commitDoc((draft) => {
-        draft.wires.push(wire);
+      commitActive((scope) => {
+        scope.wires.push(wire);
       });
     },
-    [commitDoc],
+    [commitActive],
   );
 
   const handleUpdateWirePoints = useCallback(
     (wireId: string, points: Point[], commitHistory: boolean) => {
-      const apply = (draft: CircuitDocument) => {
-        const w = draft.wires.find((x) => x.id === wireId);
+      const apply = (scope: { components: ComponentInstance[]; wires: Wire[] }) => {
+        const w = scope.wires.find((x) => x.id === wireId);
         if (w) w.points = points;
       };
-      if (commitHistory) commitDoc(apply);
-      else {
-        setDoc((prev) => {
-          const next = cloneDoc(prev);
-          apply(next);
-          return next;
-        });
-      }
+      if (commitHistory) commitActive(apply);
+      else updateActiveLive(apply);
     },
-    [commitDoc],
+    [commitActive, updateActiveLive],
   );
 
   const handleStep = () => {
@@ -604,7 +928,8 @@ export function App() {
   const handleResetSim = () => {
     clockPhaseRef.current.clear();
     engineRef.current.reset();
-    setSnapshot(engineRef.current.settle(doc));
+    standaloneEngineRef.current.reset();
+    setSnapshot(computeDisplayedSnapshot(doc, navStack));
   };
 
   const handleAutoRouteWire = useCallback(
@@ -612,28 +937,26 @@ export function App() {
       if (wire.points.length < 2) return;
       const start = wire.points[0];
       const end = wire.points[wire.points.length - 1];
-      const routed = autoRouteAroundComponents(docRef.current, start, end);
-      commitDoc((draft) => {
-        const w = draft.wires.find((x) => x.id === wire.id);
+      const routed = autoRouteAroundComponents(activeDocRef.current, start, end);
+      commitActive((scope) => {
+        const w = scope.wires.find((x) => x.id === wire.id);
         if (w) w.points = routed;
       });
     },
-    [commitDoc],
+    [commitActive],
   );
 
   const handleOpenTruthTable = () => {
-    setTruthTableResult(generateTruthTable(doc));
+    setTruthTableResult(generateTruthTable(activeDoc));
   };
 
   const handleApplyTruthTableRow = (assignments: Record<string, 0 | 1>) => {
-    setDoc((prev) => {
-      const next = cloneDoc(prev);
-      for (const comp of next.components) {
+    updateActiveLive((scope) => {
+      for (const comp of scope.components) {
         if (comp.id in assignments) {
           comp.props.value = assignments[comp.id];
         }
       }
-      return next;
     });
   };
 
@@ -683,7 +1006,12 @@ export function App() {
             draft.mode = parsed.mode === '74hc' ? '74hc' : 'standard';
             draft.components = parsed.components;
             draft.wires = parsed.wires;
+            draft.subcircuits =
+              parsed.subcircuits && typeof parsed.subcircuits === 'object'
+                ? parsed.subcircuits
+                : {};
           });
+          setNavStack([]);
         }
       } catch {
         // Ignore malformed JSON silently in MVP
@@ -695,18 +1023,24 @@ export function App() {
   const selectedComp = useMemo(() => {
     if (selectedCompIds.size !== 1) return null;
     const id = Array.from(selectedCompIds)[0];
-    return doc.components.find((c) => c.id === id) ?? null;
-  }, [doc.components, selectedCompIds]);
+    return activeDoc.components.find((c) => c.id === id) ?? null;
+  }, [activeDoc.components, selectedCompIds]);
 
   const selectedWire = useMemo(() => {
     if (selectedCompIds.size > 0 || selectedWireIds.size !== 1) return null;
     const id = Array.from(selectedWireIds)[0];
-    return doc.wires.find((w) => w.id === id) ?? null;
-  }, [doc.wires, selectedCompIds, selectedWireIds]);
+    return activeDoc.wires.find((w) => w.id === id) ?? null;
+  }, [activeDoc.wires, selectedCompIds, selectedWireIds]);
+
+  const isEditingSubcircuit = Boolean(activeSubDef);
 
   const filteredComponents = useMemo(() => {
     const q = search.trim().toLowerCase();
     return COMPONENT_LIST.filter((def) => {
+      if (def.type === 'SUBCIRCUIT') return false; // Rendered in dedicated Subcircuits section
+      if ((def.type === 'SUB_IN' || def.type === 'SUB_OUT') && !isEditingSubcircuit) {
+        return false;
+      }
       const lib = def.library ?? 'standard';
       const inMode = lib === 'shared' || lib === mode;
       if (!inMode) return false;
@@ -717,7 +1051,37 @@ export function App() {
         def.category.toLowerCase().includes(q)
       );
     });
-  }, [search, mode]);
+  }, [search, mode, isEditingSubcircuit]);
+
+  const paletteSubcircuits = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const projectSubs = doc.subcircuits ?? {};
+    const combined: Array<{ sub: SubcircuitDef; source: 'project' | 'library' }> = [];
+    for (const sub of Object.values(projectSubs)) {
+      if (sub.mode !== mode) continue;
+      if (
+        q &&
+        !sub.name.toLowerCase().includes(q) &&
+        !(sub.shortName ?? '').toLowerCase().includes(q)
+      ) {
+        continue;
+      }
+      combined.push({ sub, source: 'project' });
+    }
+    for (const sub of Object.values(librarySubs)) {
+      if (projectSubs[sub.id]) continue; // Project copy takes precedence
+      if (sub.mode !== mode) continue;
+      if (
+        q &&
+        !sub.name.toLowerCase().includes(q) &&
+        !(sub.shortName ?? '').toLowerCase().includes(q)
+      ) {
+        continue;
+      }
+      combined.push({ sub, source: 'library' });
+    }
+    return combined.sort((a, b) => a.sub.name.localeCompare(b.sub.name));
+  }, [doc.subcircuits, librarySubs, mode, search]);
 
   return (
     <div className="app-shell">
@@ -929,6 +1293,109 @@ export function App() {
           </div>
 
           <div className="palette-scroll">
+            {/* Custom Subcircuits Section (strict per-mode) */}
+            <div className="palette-section subcircuit-section">
+              <div className="subcircuit-header">
+                <span className="palette-accordion-left">
+                  <Boxes size={13} />
+                  <span>Subcircuits</span>
+                </span>
+                <button
+                  className="sub-new-btn"
+                  onClick={handleNewSubcircuit}
+                  title="Create a new reusable subcircuit IC"
+                >
+                  <Plus size={12} />
+                  <span>New</span>
+                </button>
+              </div>
+              {paletteSubcircuits.length === 0 ? (
+                <div className="subcircuit-empty">
+                  No {mode === '74hc' ? '74HC' : 'Std'} subcircuits yet.
+                </div>
+              ) : (
+                <div className="subcircuit-list">
+                  {paletteSubcircuits.map(({ sub, source }) => {
+                    const activeSubId = activeNav?.subcircuitId;
+                    const mergedLookup = {
+                      ...librarySubs,
+                      ...(doc.subcircuits ?? {}),
+                    };
+                    const createsCycle = activeSubId
+                      ? wouldCreateCycle(mergedLookup, activeSubId, sub.id)
+                      : false;
+                    const isSavedInLib = Boolean(librarySubs[sub.id]);
+                    return (
+                      <div
+                        key={sub.id}
+                        className={`subcircuit-row ${createsCycle ? 'disabled' : ''}`}
+                      >
+                        <button
+                          className="subcircuit-place-btn"
+                          draggable={!createsCycle}
+                          disabled={createsCycle}
+                          onDragStart={(e) => {
+                            if (createsCycle) {
+                              e.preventDefault();
+                              return;
+                            }
+                            e.dataTransfer.setData('application/logicgrid-subcircuit', sub.id);
+                          }}
+                          onClick={() => handleAddSubcircuitInstance(sub.id)}
+                          title={
+                            createsCycle
+                              ? 'Cannot place inside itself (would create a cycle)'
+                              : `Place "${sub.name}" (click or drag)`
+                          }
+                        >
+                          <span className="subcircuit-chip">{getSubcircuitShortName(sub)}</span>
+                          <span className="subcircuit-name">{sub.name}</span>
+                          {source === 'library' && (
+                            <span className="subcircuit-badge lib" title="From global browser library">
+                              LIB
+                            </span>
+                          )}
+                        </button>
+                        <div className="subcircuit-actions">
+                          <button
+                            className="sub-icon-btn"
+                            onClick={() => handleOpenSubcircuit(sub.id)}
+                            title={source === 'library' ? 'Import & edit subcircuit' : 'Edit subcircuit'}
+                          >
+                            <Pencil size={12} />
+                          </button>
+                          {source === 'project' && (
+                            <button
+                              className={`sub-icon-btn ${isSavedInLib ? 'saved' : ''}`}
+                              onClick={() => handleSaveSubcircuitToLibrary(sub.id)}
+                              title="Save to global browser IC library"
+                            >
+                              <Bookmark size={12} />
+                            </button>
+                          )}
+                          <button
+                            className="sub-icon-btn danger"
+                            onClick={() =>
+                              source === 'project'
+                                ? handleDeleteSubcircuit(sub.id)
+                                : handleDeleteLibrarySubcircuit(sub.id)
+                            }
+                            title={
+                              source === 'project'
+                                ? 'Delete subcircuit from project'
+                                : 'Remove from global library'
+                            }
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
             {activeCategories.map((category) => {
               const items = filteredComponents.filter((c) => c.category === category);
               if (items.length === 0) return null;
@@ -990,9 +1457,9 @@ export function App() {
             <button
               className="secondary-btn subtle"
               onClick={() =>
-                commitDoc((draft) => {
-                  draft.components = [];
-                  draft.wires = [];
+                commitActive((scope) => {
+                  scope.components = [];
+                  scope.wires = [];
                 })
               }
             >
@@ -1003,9 +1470,80 @@ export function App() {
 
         {/* Canvas Viewport */}
         <main className="canvas-wrapper">
+          {(navStack.length > 0 || subNotice) && (
+            <div className="breadcrumb-bar">
+              <div className="breadcrumb-trail">
+                <button
+                  className={`crumb-btn ${navStack.length === 0 ? 'current' : ''}`}
+                  onClick={() => {
+                    setNavStack([]);
+                    setSelectedCompIds(new Set());
+                    setSelectedWireIds(new Set());
+                  }}
+                >
+                  Main
+                </button>
+                {navStack.map((frame, idx) => {
+                  const sub = doc.subcircuits?.[frame.subcircuitId];
+                  const isLast = idx === navStack.length - 1;
+                  return (
+                    <span key={`${frame.subcircuitId}_${idx}`} className="crumb-segment">
+                      <span className="crumb-sep">›</span>
+                      <button
+                        className={`crumb-btn ${isLast ? 'current' : ''}`}
+                        onClick={() => {
+                          setNavStack((prev) => prev.slice(0, idx + 1));
+                          setSelectedCompIds(new Set());
+                          setSelectedWireIds(new Set());
+                        }}
+                      >
+                        {sub?.name ?? frame.subcircuitId}
+                      </button>
+                    </span>
+                  );
+                })}
+                {activeSubDef && (
+                  <span className={`crumb-mode-badge ${isLiveInstanceView ? 'live' : 'standalone'}`}>
+                    {isLiveInstanceView ? 'Live instance' : 'Standalone test'}
+                  </span>
+                )}
+              </div>
+              <div className="breadcrumb-right">
+                {subNotice && <span className="sub-notice">{subNotice}</span>}
+                {activeSubDef && (
+                  <>
+                    <input
+                      type="text"
+                      className="crumb-name-input"
+                      value={activeSubDef.name}
+                      onChange={(e) => {
+                        const nextName = e.target.value;
+                        setDoc((prev) => {
+                          const next = cloneDoc(prev);
+                          const s = next.subcircuits?.[activeSubDef.id];
+                          if (s) s.name = nextName;
+                          return next;
+                        });
+                      }}
+                      title="Subcircuit name"
+                      aria-label="Subcircuit name"
+                    />
+                    <button
+                      className="tb-btn"
+                      onClick={() => handleSaveSubcircuitToLibrary(activeSubDef.id)}
+                      title="Save this subcircuit to the global browser IC library"
+                    >
+                      <Bookmark size={13} />
+                      <span>Save to Library</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
           <div className="canvas-stage">
             <CircuitCanvas
-              doc={doc}
+              doc={activeDoc}
               snapshot={snapshot}
               camera={camera}
               onCameraChange={setCamera}
@@ -1020,10 +1558,13 @@ export function App() {
               onMoveComponents={handleMoveComponents}
               onToggleSwitch={handleToggleSwitch}
               onToggleDipBit={handleToggleDipBit}
+              onToggleSubIn={handleToggleSubIn}
+              onDoubleClickComponent={handleDoubleClickComponent}
               onSetButton={handleSetButton}
               onAddWire={handleAddWire}
               onUpdateWirePoints={handleUpdateWirePoints}
               onDropComponent={handleAddComponent}
+              onDropSubcircuit={handleAddSubcircuitInstance}
               onCursorMove={setCursorWorld}
               toolMode={toolMode}
             />
@@ -1043,11 +1584,43 @@ export function App() {
           {selectedComp ? (
             <div className="inspector-body">
               <div className="inspector-title">
-                {COMPONENT_DEFS[selectedComp.type].name}
+                {selectedComp.type === 'SUBCIRCUIT' && selectedComp.props.subcircuitId
+                  ? doc.subcircuits?.[selectedComp.props.subcircuitId]?.name ?? 'Subcircuit'
+                  : COMPONENT_DEFS[selectedComp.type].name}
               </div>
               <div className="inspector-desc">
-                {COMPONENT_DEFS[selectedComp.type].description}
+                {selectedComp.type === 'SUBCIRCUIT' && selectedComp.props.subcircuitId
+                  ? doc.subcircuits?.[selectedComp.props.subcircuitId]?.description ??
+                    'Custom reusable subcircuit block. Double-click to open and edit.'
+                  : COMPONENT_DEFS[selectedComp.type].description}
               </div>
+
+              {selectedComp.type === 'SUBCIRCUIT' && selectedComp.props.subcircuitId && (
+                <div className="sub-inspector-actions">
+                  <button
+                    className="secondary-btn"
+                    onClick={() =>
+                      handleOpenSubcircuit(selectedComp.props.subcircuitId!, selectedComp.id)
+                    }
+                  >
+                    <span className="btn-inline">
+                      <Pencil size={13} />
+                      Open / Edit Subcircuit
+                    </span>
+                  </button>
+                  <button
+                    className="secondary-btn subtle"
+                    onClick={() =>
+                      handleSaveSubcircuitToLibrary(selectedComp.props.subcircuitId!)
+                    }
+                  >
+                    <span className="btn-inline">
+                      <Bookmark size={13} />
+                      Save to Library
+                    </span>
+                  </button>
+                </div>
+              )}
 
               <div className="prop-field">
                 <label>Label</label>
@@ -1057,15 +1630,25 @@ export function App() {
                   placeholder="Optional label"
                   onChange={(e) => {
                     const val = e.target.value;
-                    setDoc((prev) => {
-                      const next = cloneDoc(prev);
-                      const c = next.components.find((x) => x.id === selectedComp.id);
+                    updateActiveLive((scope) => {
+                      const c = scope.components.find((x) => x.id === selectedComp.id);
                       if (c) c.props.label = val;
-                      return next;
                     });
                   }}
                 />
               </div>
+
+              {selectedComp.type === 'SUB_IN' && !isLiveInstanceView && (
+                <div className="prop-field">
+                  <label>Standalone Test Value</label>
+                  <button
+                    className={`freq-pill ${selectedComp.props.value === 1 ? 'active' : ''}`}
+                    onClick={() => handleToggleSubIn(selectedComp.id)}
+                  >
+                    {selectedComp.props.value === 1 ? 'HIGH (1)' : 'LOW (0)'}
+                  </button>
+                </div>
+              )}
 
               {COMPONENT_DEFS[selectedComp.type].configurableInputs && (
                 <div className="prop-field">
@@ -1077,8 +1660,8 @@ export function App() {
                     value={selectedComp.props.inputCount ?? 2}
                     onChange={(e) => {
                       const count = Number(e.target.value);
-                      commitDoc((draft) => {
-                        const c = draft.components.find((x) => x.id === selectedComp.id);
+                      commitActive((scope) => {
+                        const c = scope.components.find((x) => x.id === selectedComp.id);
                         if (c) c.props.inputCount = count;
                       });
                     }}
@@ -1121,11 +1704,9 @@ export function App() {
                     onChange={(e) => {
                       const freq = Number(e.target.value);
                       clockPhaseRef.current.set(selectedComp.id, 0);
-                      setDoc((prev) => {
-                        const next = cloneDoc(prev);
-                        const c = next.components.find((x) => x.id === selectedComp.id);
+                      updateActiveLive((scope) => {
+                        const c = scope.components.find((x) => x.id === selectedComp.id);
                         if (c) c.props.frequency = freq;
-                        return next;
                       });
                     }}
                   />
@@ -1136,8 +1717,8 @@ export function App() {
                         className={`freq-pill ${(selectedComp.props.frequency ?? 1) === f ? 'active' : ''}`}
                         onClick={() => {
                           clockPhaseRef.current.set(selectedComp.id, 0);
-                          commitDoc((draft) => {
-                            const c = draft.components.find((x) => x.id === selectedComp.id);
+                          commitActive((scope) => {
+                            const c = scope.components.find((x) => x.id === selectedComp.id);
                             if (c) c.props.frequency = f;
                           });
                         }}
@@ -1164,8 +1745,8 @@ export function App() {
                         }`}
                         style={{ backgroundColor: col }}
                         onClick={() => {
-                          commitDoc((draft) => {
-                            const c = draft.components.find((x) => x.id === selectedComp.id);
+                          commitActive((scope) => {
+                            const c = scope.components.find((x) => x.id === selectedComp.id);
                             if (c) c.props.color = col;
                           });
                         }}
@@ -1188,7 +1769,7 @@ export function App() {
 
               <div className="pin-readout">
                 <div className="palette-heading">Live Pin States</div>
-                {COMPONENT_DEFS[selectedComp.type].getPins(selectedComp.props).map((pin) => {
+                {getComponentPins(selectedComp, doc.subcircuits).map((pin) => {
                   const val = snapshot.pinValues[pinKey(selectedComp.id, pin.id)] ?? 'Z';
                   return (
                     <div key={pin.id} className="pin-row">

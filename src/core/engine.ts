@@ -3,10 +3,11 @@ import type {
   LogicValue,
   NetSnapshot,
   Point,
+  SubcircuitDef,
   Wire,
 } from './types';
 import { pinKey } from './types';
-import { COMPONENT_DEFS, getPinWorldPosition } from './components';
+import { COMPONENT_DEFS, getComponentPins, getPinWorldPosition } from './components';
 import { resolveNetValue } from './logic';
 import { isPointOnSegment } from './geometry';
 
@@ -67,18 +68,20 @@ interface NetGraph {
  *  - A wire endpoint is bound to a component pin
  * Crossing wires (perpendicular mid-segment crossing without an endpoint) do NOT connect.
  */
-function buildNetGraph(doc: CircuitDocument): NetGraph {
+function buildNetGraph(
+  doc: CircuitDocument,
+  subcircuits?: Record<string, SubcircuitDef>,
+): NetGraph {
   const uf = new UnionFind();
   const pinToNode = new Map<string, string>();
   const wireToNode = new Map<string, string>();
 
   // 1. Register all non-implicit pins with their world positions
   for (const comp of doc.components) {
-    const def = COMPONENT_DEFS[comp.type];
-    const pins = def.getPins(comp.props);
+    const pins = getComponentPins(comp, subcircuits);
     for (const pin of pins) {
       if (pin.implicit) continue;
-      const p = getPinWorldPosition(comp, pin);
+      const p = getPinWorldPosition(comp, pin, subcircuits);
       const node = `pt:${ptKey(p)}`;
       const pk = pinKey(comp.id, pin.id);
       pinToNode.set(pk, node);
@@ -142,8 +145,7 @@ function buildNetGraph(doc: CircuitDocument): NetGraph {
   const netWires = new Map<string, string[]>();
 
   for (const comp of doc.components) {
-    const def = COMPONENT_DEFS[comp.type];
-    const pins = def.getPins(comp.props);
+    const pins = getComponentPins(comp, subcircuits);
     for (const pin of pins) {
       if (pin.implicit) continue;
       const pk = pinKey(comp.id, pin.id);
@@ -182,13 +184,30 @@ function buildNetGraph(doc: CircuitDocument): NetGraph {
 export class SimulationEngine {
   private internalState = new Map<string, Record<string, unknown>>();
   private outputValues = new Map<string, LogicValue>();
+  private childEngines = new Map<string, SimulationEngine>();
+  private lastChildSnapshots = new Map<string, NetSnapshot>();
   private tickCount = 0;
 
-  /** Reset all internal component states (clocks, etc.) */
+  /** Reset all internal component states (clocks, flip-flops, nested subcircuits, etc.) */
   reset(): void {
     this.internalState.clear();
     this.outputValues.clear();
+    this.childEngines.clear();
+    this.lastChildSnapshots.clear();
     this.tickCount = 0;
+  }
+
+  /** Retrieves the last settled snapshot for a nested subcircuit instance path */
+  getChildSnapshotByPath(instancePath: string[]): NetSnapshot | undefined {
+    let curr: SimulationEngine = this;
+    let snap: NetSnapshot | undefined;
+    for (const instanceId of instancePath) {
+      snap = curr.lastChildSnapshots.get(instanceId);
+      const nextEngine = curr.childEngines.get(instanceId);
+      if (!snap || !nextEngine) return undefined;
+      curr = nextEngine;
+    }
+    return snap;
   }
 
   /** Advance all clocks matching the provided IDs (or all clocks if omitted) */
@@ -214,15 +233,30 @@ export class SimulationEngine {
   /**
    * Settle the circuit using event-driven delta cycles until no net changes
    * or MAX_DELTA_CYCLES is hit (oscillation detected).
+   *
+   * When settling a subcircuit inside a parent instance, pass `externalInputs`
+   * (keyed by SUB_IN component ID) and `activeStack` for cycle detection.
    */
-  settle(doc: CircuitDocument): NetSnapshot {
-    const graph = buildNetGraph(doc);
+  settle(
+    doc: CircuitDocument,
+    externalInputs?: Record<string, LogicValue>,
+    activeStack?: Set<string>,
+    subcircuitsOverride?: Record<string, SubcircuitDef>,
+  ): NetSnapshot {
+    const subcircuits = subcircuitsOverride ?? doc.subcircuits ?? {};
+    const graph = buildNetGraph(doc, subcircuits);
     const compMap = new Map(doc.components.map((c) => [c.id, c]));
 
-    // Prune stale internal states for removed components
+    // Prune stale internal states and child engines for removed components
     for (const id of Array.from(this.internalState.keys())) {
       if (!compMap.has(id)) {
         this.internalState.delete(id);
+      }
+    }
+    for (const id of Array.from(this.childEngines.keys())) {
+      if (!compMap.has(id)) {
+        this.childEngines.delete(id);
+        this.lastChildSnapshots.delete(id);
       }
     }
 
@@ -266,8 +300,7 @@ export class SimulationEngine {
       for (const compId of batch) {
         const comp = compMap.get(compId);
         if (!comp) continue;
-        const def = COMPONENT_DEFS[comp.type];
-        const pins = def.getPins(comp.props);
+        const pins = getComponentPins(comp, subcircuits);
 
         const inputs: Record<string, LogicValue> = {};
         for (const pin of pins) {
@@ -276,11 +309,53 @@ export class SimulationEngine {
           inputs[pin.id] = net ? (netValues.get(net) ?? 'Z') : 'Z';
         }
 
-        const nextOutputs = def.evaluate(
-          inputs,
-          comp.props,
-          this.getInternalState(comp.id),
-        );
+        let nextOutputs: Record<string, LogicValue>;
+        if (comp.type === 'SUB_IN' && externalInputs) {
+          nextOutputs = { out: externalInputs[comp.id] ?? 'Z' };
+        } else if (comp.type === 'SUBCIRCUIT') {
+          const subId = comp.props.subcircuitId;
+          const sub = subId ? subcircuits[subId] : undefined;
+          const stack = activeStack ?? new Set<string>();
+          if (!sub || stack.has(sub.id)) {
+            nextOutputs = {};
+            for (const pin of pins) {
+              if (pin.direction === 'output') nextOutputs[pin.id] = 'X';
+            }
+          } else {
+            let child = this.childEngines.get(comp.id);
+            if (!child) {
+              child = new SimulationEngine();
+              this.childEngines.set(comp.id, child);
+            }
+            const nextStack = new Set(stack);
+            nextStack.add(sub.id);
+            const childDoc: CircuitDocument = {
+              version: 1,
+              name: sub.name,
+              mode: sub.mode,
+              components: sub.components,
+              wires: sub.wires,
+              subcircuits,
+            };
+            const childSnap = child.settle(childDoc, inputs, nextStack, subcircuits);
+            this.lastChildSnapshots.set(comp.id, childSnap);
+            if (childSnap.oscillating) oscillating = true;
+
+            nextOutputs = {};
+            for (const pin of pins) {
+              if (pin.direction === 'output') {
+                nextOutputs[pin.id] = childSnap.pinValues[pinKey(pin.id, 'in0')] ?? 'Z';
+              }
+            }
+          }
+        } else {
+          const def = COMPONENT_DEFS[comp.type];
+          nextOutputs = def.evaluate(
+            inputs,
+            comp.props,
+            this.getInternalState(comp.id),
+          );
+        }
 
         for (const pin of pins) {
           if (pin.direction !== 'output') continue;
@@ -323,7 +398,7 @@ export class SimulationEngine {
     }
     // Expose implicit internal power pins (VCC = 1, GND = 0)
     for (const comp of doc.components) {
-      for (const pin of COMPONENT_DEFS[comp.type].getPins(comp.props)) {
+      for (const pin of getComponentPins(comp, subcircuits)) {
         if (pin.implicit === 'vcc') pinValues[pinKey(comp.id, pin.id)] = 1;
         else if (pin.implicit === 'gnd') pinValues[pinKey(comp.id, pin.id)] = 0;
       }

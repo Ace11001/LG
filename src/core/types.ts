@@ -40,7 +40,8 @@ export type ComponentCategory =
   | '74HC Gates'
   | '74HC Sequential'
   | '74HC MSI'
-  | 'Outputs';
+  | 'Outputs'
+  | 'Subcircuits';
 
 export type ComponentType =
   | 'CONST_0'
@@ -55,6 +56,9 @@ export type ComponentType =
   | 'SEVEN_SEG'
   | 'SEVEN_SEG_2'
   | 'SEVEN_SEG_4'
+  | 'SUB_IN'
+  | 'SUB_OUT'
+  | 'SUBCIRCUIT'
   | 'AND'
   | 'OR'
   | 'NOT'
@@ -98,6 +102,8 @@ export interface ComponentProps {
   frequency?: number;
   /** For LED color */
   color?: string;
+  /** For SUBCIRCUIT instances referencing doc.subcircuits[subcircuitId] */
+  subcircuitId?: string;
 }
 
 export interface ComponentInstance {
@@ -124,12 +130,24 @@ export interface Wire {
   end: WireEndpoint;
 }
 
+export interface SubcircuitDef {
+  id: string;
+  name: string;
+  shortName?: string;
+  mode: CircuitMode;
+  description?: string;
+  components: ComponentInstance[];
+  wires: Wire[];
+}
+
 export interface CircuitDocument {
   version: number;
   name: string;
   mode?: CircuitMode;
   components: ComponentInstance[];
   wires: Wire[];
+  /** Embedded custom subcircuit definitions (self-contained JSON export/import) */
+  subcircuits?: Record<string, SubcircuitDef>;
 }
 
 export interface NetSnapshot {

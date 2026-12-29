@@ -8,6 +8,7 @@ import type {
   PinSide,
   Point,
   Rotation,
+  SubcircuitDef,
 } from './types';
 import { GRID_SIZE } from './types';
 import {
@@ -22,6 +23,7 @@ import {
   logicXor,
 } from './logic';
 import { HC74_DEFS } from './hc74';
+import { getSubcircuitLayout } from './subcircuits';
 
 export interface ComponentDefinition {
   type: ComponentType;
@@ -802,12 +804,78 @@ export const COMPONENT_DEFS: Record<ComponentType, ComponentDefinition> = {
     evaluate: () => ({}),
   },
 
+  SUB_IN: {
+    type: 'SUB_IN',
+    name: 'Input Pin',
+    shortName: 'IN',
+    category: 'Sources',
+    library: 'shared',
+    description: 'Subcircuit input boundary pin. Click to toggle 0 / 1 during standalone testing.',
+    defaultProps: { label: 'IN', value: 0 },
+    getSize: () => ({ widthUnits: 3, heightUnits: 2 }),
+    getPins: () => [
+      { id: 'out', label: 'OUT', direction: 'output', side: 'right', gridX: 3, gridY: 1 },
+    ],
+    evaluate: (_inputs, props) => ({ out: props.value === 1 ? 1 : 0 }),
+  },
+
+  SUB_OUT: {
+    type: 'SUB_OUT',
+    name: 'Output Pin',
+    shortName: 'OUT',
+    category: 'Outputs',
+    library: 'shared',
+    description: 'Subcircuit output boundary pin. Exposes its signal on the right edge of the IC block.',
+    defaultProps: { label: 'OUT' },
+    getSize: () => ({ widthUnits: 3, heightUnits: 2 }),
+    getPins: () => [
+      { id: 'in0', label: 'IN', direction: 'input', side: 'left', gridX: 0, gridY: 1 },
+    ],
+    evaluate: () => ({}),
+  },
+
+  SUBCIRCUIT: {
+    type: 'SUBCIRCUIT',
+    name: 'Subcircuit',
+    shortName: 'IC',
+    category: 'Subcircuits',
+    library: 'shared',
+    description: 'Custom reusable subcircuit block. Double-click to open and edit.',
+    defaultProps: { label: '' },
+    getSize: () => ({ widthUnits: 6, heightUnits: 4 }),
+    getPins: () => [],
+    // Handled natively inside SimulationEngine via isolated childEngines
+    evaluate: () => ({}),
+  },
+
   ...HC74_DEFS,
 };
 
 export const COMPONENT_LIST: ComponentDefinition[] = Object.values(COMPONENT_DEFS);
 
-export function getComponentSizePx(comp: ComponentInstance): { width: number; height: number } {
+export function getComponentPins(
+  comp: ComponentInstance,
+  subcircuits?: Record<string, SubcircuitDef>,
+): PinDef[] {
+  if (comp.type === 'SUBCIRCUIT') {
+    const sub = comp.props.subcircuitId ? subcircuits?.[comp.props.subcircuitId] : undefined;
+    return getSubcircuitLayout(sub).pins;
+  }
+  return COMPONENT_DEFS[comp.type].getPins(comp.props);
+}
+
+export function getComponentSizePx(
+  comp: ComponentInstance,
+  subcircuits?: Record<string, SubcircuitDef>,
+): { width: number; height: number } {
+  if (comp.type === 'SUBCIRCUIT') {
+    const sub = comp.props.subcircuitId ? subcircuits?.[comp.props.subcircuitId] : undefined;
+    const { widthUnits, heightUnits } = getSubcircuitLayout(sub);
+    return {
+      width: widthUnits * GRID_SIZE,
+      height: heightUnits * GRID_SIZE,
+    };
+  }
   const def = COMPONENT_DEFS[comp.type];
   const { widthUnits, heightUnits } = def.getSize(comp.props);
   return {
@@ -824,8 +892,12 @@ function rotateSide(side: PinSide, rotation: Rotation): PinSide {
 }
 
 /** Rotate a local point relative to component center in 90-degree clockwise steps */
-export function getPinWorldPosition(comp: ComponentInstance, pin: PinDef): Point {
-  const { width, height } = getComponentSizePx(comp);
+export function getPinWorldPosition(
+  comp: ComponentInstance,
+  pin: PinDef,
+  subcircuits?: Record<string, SubcircuitDef>,
+): Point {
+  const { width, height } = getComponentSizePx(comp, subcircuits);
   const cx = width / 2;
   const cy = height / 2;
   const lx = pin.gridX * GRID_SIZE - cx;
@@ -855,13 +927,16 @@ export function getPinWorldSide(comp: ComponentInstance, pin: PinDef): PinSide {
 }
 
 /** World axis-aligned bounding box of a component accounting for rotation */
-export function getComponentBounds(comp: ComponentInstance): {
+export function getComponentBounds(
+  comp: ComponentInstance,
+  subcircuits?: Record<string, SubcircuitDef>,
+): {
   x: number;
   y: number;
   width: number;
   height: number;
 } {
-  const { width, height } = getComponentSizePx(comp);
+  const { width, height } = getComponentSizePx(comp, subcircuits);
   if (comp.rotation === 90 || comp.rotation === 270) {
     const cx = comp.x + width / 2;
     const cy = comp.y + height / 2;

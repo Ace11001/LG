@@ -25,7 +25,12 @@ import {
   snap,
   snapPoint,
 } from '../core/geometry';
-import { renderCircuit, type Camera, type HoverTarget } from '../canvas/renderer';
+import {
+  renderCircuit,
+  type Camera,
+  type HoverTarget,
+  type StagedInputChange,
+} from '../canvas/renderer';
 
 interface CircuitCanvasProps {
   doc: CircuitDocument;
@@ -49,6 +54,9 @@ interface CircuitCanvasProps {
   onDropSubcircuit?: (subcircuitId: string, worldPos: Point) => void;
   onCursorMove?: (worldPos: Point) => void;
   toolMode: 'select' | 'pan';
+  stageMode?: boolean;
+  stagedInputs?: Record<string, StagedInputChange>;
+  pinnedWireIds?: Set<string>;
 }
 
 type InteractionMode =
@@ -110,6 +118,9 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   onDropSubcircuit,
   onCursorMove,
   toolMode,
+  stageMode,
+  stagedInputs,
+  pinnedWireIds,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -266,6 +277,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       wirePreview,
       selectionBox,
       showGrid,
+      stagedInputs,
+      pinnedWireIds,
     });
   }, [
     size,
@@ -279,6 +292,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     cursorWorld,
     snapToGrid,
     showGrid,
+    stagedInputs,
+    pinnedWireIds,
   ]);
 
   const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -395,7 +410,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       }
       onSelect(nextSelected, new Set());
 
-      if (comp.type === 'BUTTON' && !isShift) {
+      if (comp.type === 'BUTTON' && !isShift && !stageMode) {
         onSetButton(comp.id, 1);
       }
 
@@ -430,11 +445,14 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         origins,
         moved: false,
         clickedSwitchId:
-          (comp.type === 'SWITCH' || comp.type === 'SUB_IN') && !isShift
+          (comp.type === 'SWITCH' ||
+            comp.type === 'SUB_IN' ||
+            (comp.type === 'BUTTON' && Boolean(stageMode))) &&
+          !isShift
             ? comp.id
             : undefined,
         clickedDip,
-        pressedButtonId: comp.type === 'BUTTON' && !isShift ? comp.id : undefined,
+        pressedButtonId: comp.type === 'BUTTON' && !isShift && !stageMode ? comp.id : undefined,
       });
       return;
     }

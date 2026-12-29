@@ -38,6 +38,11 @@ export interface HoverTarget {
   point?: Point;
 }
 
+export interface StagedInputChange {
+  value?: 0 | 1;
+  bits?: Array<0 | 1>;
+}
+
 export interface RenderOverlayState {
   camera: Camera;
   selectedComponentIds: Set<string>;
@@ -54,6 +59,10 @@ export interface RenderOverlayState {
     height: number;
   };
   showGrid: boolean;
+  /** Pending staged input edits (Timing mode Stage & Apply) */
+  stagedInputs?: Record<string, StagedInputChange>;
+  /** Wire IDs currently pinned to the Timing Diagram */
+  pinnedWireIds?: Set<string>;
 }
 
 export function renderCircuit(
@@ -125,6 +134,23 @@ export function renderCircuit(
     }
 
     ctx.stroke();
+
+    // Subtle probe pin marker at midpoint of pinned wires
+    if (overlay.pinnedWireIds?.has(wire.id)) {
+      const midIdx = Math.floor((wire.points.length - 1) / 2);
+      const a = wire.points[midIdx];
+      const b = wire.points[midIdx + 1];
+      const mx = (a.x + b.x) / 2;
+      const my = (a.y + b.y) / 2;
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(mx, my, 5, 0, Math.PI * 2);
+      ctx.fillStyle = '#0ea5e9';
+      ctx.fill();
+      ctx.strokeStyle = '#0b1120';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -175,7 +201,8 @@ export function renderCircuit(
     const isSelected = overlay.selectedComponentIds.has(comp.id);
     const isHovered =
       overlay.hover.kind === 'component' && overlay.hover.componentId === comp.id;
-    drawComponent(ctx, comp, snapshot, isSelected, isHovered, overlay.hover, doc.subcircuits);
+    const staged = overlay.stagedInputs?.[comp.id];
+    drawComponent(ctx, comp, snapshot, isSelected, isHovered, overlay.hover, doc.subcircuits, staged);
   }
 
   // Pin hover tooltip (drawn on top in world space, scaled inversely by zoom)
@@ -304,6 +331,7 @@ function drawComponent(
   isHovered: boolean,
   hover: HoverTarget,
   subcircuits?: Record<string, SubcircuitDef>,
+  staged?: StagedInputChange,
 ): void {
   const def = COMPONENT_DEFS[comp.type];
   const { width, height } = getComponentSizePx(comp, subcircuits);
@@ -389,11 +417,21 @@ function drawComponent(
   } else if (comp.type === 'PROBE') {
     // Already drawn above as a compact pointed probe tag
   } else if (comp.type === 'SWITCH' || comp.type === 'BUTTON') {
-    const isOn = comp.props.value === 1;
+    const committedOn = comp.props.value === 1;
+    const hasStagedVal = staged?.value !== undefined && staged.value !== (committedOn ? 1 : 0);
+    const isOn = committedOn;
     ctx.fillStyle = isOn ? '#122921' : '#131c31';
     ctx.fill();
-    ctx.lineWidth = isSelected ? 2.2 : 1.5;
-    ctx.strokeStyle = isSelected ? '#60a5fa' : isOn ? '#22c55e' : isHovered ? '#64748b' : '#334155';
+    ctx.lineWidth = isSelected || hasStagedVal ? 2.2 : 1.5;
+    ctx.strokeStyle = hasStagedVal
+      ? '#f59e0b'
+      : isSelected
+        ? '#60a5fa'
+        : isOn
+          ? '#22c55e'
+          : isHovered
+            ? '#64748b'
+            : '#334155';
     ctx.stroke();
 
     ctx.fillStyle = isOn ? '#4ade80' : '#94a3b8';
@@ -406,15 +444,42 @@ function drawComponent(
     roundRectPath(ctx, -20, 8, 28, 4, 2);
     ctx.fillStyle = isOn ? '#22c55e' : '#334155';
     ctx.fill();
+
+    // Staged next-value badge (Stage & Apply)
+    if (hasStagedVal && staged?.value !== undefined) {
+      ctx.save();
+      roundRectPath(ctx, bx + width - 27, by - 9, 26, 15, 4);
+      ctx.fillStyle = '#f59e0b';
+      ctx.fill();
+      ctx.fillStyle = '#0b1120';
+      ctx.font = '800 9px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`→${staged.value}`, bx + width - 14, by - 1);
+      ctx.restore();
+    }
   } else if (comp.type === 'DIP_SW_4' || comp.type === 'DIP_SW_8') {
     const count = comp.type === 'DIP_SW_4' ? 4 : 8;
     const bits = comp.props.bits ?? [];
+    const stagedBits = staged?.bits;
+    const anyBitStaged = Boolean(
+      stagedBits &&
+        Array.from({ length: count }, (_, i) => (stagedBits[i] === 1 ? 1 : 0) !== (bits[i] === 1 ? 1 : 0)).some(
+          Boolean,
+        ),
+    );
 
     // Classic red-accented DIP switch housing
     ctx.fillStyle = '#1b1620';
     ctx.fill();
-    ctx.lineWidth = isSelected ? 2.2 : 1.5;
-    ctx.strokeStyle = isSelected ? '#60a5fa' : isHovered ? '#9f1239' : '#7f1d1d';
+    ctx.lineWidth = isSelected || anyBitStaged ? 2.2 : 1.5;
+    ctx.strokeStyle = anyBitStaged
+      ? '#f59e0b'
+      : isSelected
+        ? '#60a5fa'
+        : isHovered
+          ? '#9f1239'
+          : '#7f1d1d';
     ctx.stroke();
 
     // Inner recessed dark channel
@@ -423,11 +488,14 @@ function drawComponent(
     ctx.fill();
 
     for (let i = 0; i < count; i++) {
-      const isOn = bits[i] === 1;
+      const committedBit = bits[i] === 1 ? 1 : 0;
+      const stagedBit = stagedBits ? (stagedBits[i] === 1 ? 1 : 0) : committedBit;
+      const isRowStaged = stagedBit !== committedBit;
+      const isOn = stagedBit === 1;
       const ry = (i + 1) * GRID_SIZE - height / 2;
 
       // Bit index label on the left
-      ctx.fillStyle = isOn ? '#4ade80' : '#64748b';
+      ctx.fillStyle = isRowStaged ? '#fbbf24' : isOn ? '#4ade80' : '#64748b';
       ctx.font = '700 9px ui-monospace, SFMono-Regular, Menlo, monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -438,21 +506,25 @@ function drawComponent(
       const trackW = 38;
       const trackH = 12;
       roundRectPath(ctx, trackX, ry - trackH / 2, trackW, trackH, 3);
-      ctx.fillStyle = isOn ? 'rgba(34, 197, 94, 0.22)' : '#1e293b';
+      ctx.fillStyle = isRowStaged
+        ? 'rgba(245, 158, 11, 0.22)'
+        : isOn
+          ? 'rgba(34, 197, 94, 0.22)'
+          : '#1e293b';
       ctx.fill();
       ctx.lineWidth = 1;
-      ctx.strokeStyle = isOn ? '#22c55e' : '#334155';
+      ctx.strokeStyle = isRowStaged ? '#f59e0b' : isOn ? '#22c55e' : '#334155';
       ctx.stroke();
 
       // Sliding actuator knob (left = 0, right = 1)
       const knobW = 16;
       const knobX = isOn ? trackX + trackW - knobW - 2 : trackX + 2;
       roundRectPath(ctx, knobX, ry - (trackH - 4) / 2, knobW, trackH - 4, 2);
-      ctx.fillStyle = isOn ? '#4ade80' : '#cbd5e1';
+      ctx.fillStyle = isRowStaged ? '#fbbf24' : isOn ? '#4ade80' : '#cbd5e1';
       ctx.fill();
 
       // Output value indicator dot on the right edge
-      ctx.fillStyle = isOn ? '#86efac' : '#475569';
+      ctx.fillStyle = isRowStaged ? '#fbbf24' : isOn ? '#86efac' : '#475569';
       ctx.font = '700 8px ui-monospace, SFMono-Regular, Menlo, monospace';
       ctx.textAlign = 'right';
       ctx.fillText(isOn ? '1' : '0', bx + width - 7, ry + 0.5);
@@ -543,11 +615,20 @@ function drawComponent(
   } else if (comp.type === 'SUB_IN') {
     const outVal = snapshot.pinValues[pinKey(comp.id, 'out')] ?? (comp.props.value === 1 ? 1 : 0);
     const isOn = outVal === 1;
+    const hasStagedVal = staged?.value !== undefined && staged.value !== (comp.props.value === 1 ? 1 : 0);
     // Rounded port tag pointing right toward the pin
     ctx.fillStyle = isOn ? '#1e1b4b' : '#131c31';
     ctx.fill();
-    ctx.lineWidth = isSelected ? 2.2 : 1.6;
-    ctx.strokeStyle = isSelected ? '#60a5fa' : isOn ? '#818cf8' : isHovered ? '#6366f1' : '#4338ca';
+    ctx.lineWidth = isSelected || hasStagedVal ? 2.2 : 1.6;
+    ctx.strokeStyle = hasStagedVal
+      ? '#f59e0b'
+      : isSelected
+        ? '#60a5fa'
+        : isOn
+          ? '#818cf8'
+          : isHovered
+            ? '#6366f1'
+            : '#4338ca';
     ctx.stroke();
 
     // Small direction arrow on right edge inside port
@@ -565,6 +646,19 @@ function drawComponent(
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(String(outVal), -6, 0.5);
+
+    if (hasStagedVal && staged?.value !== undefined) {
+      ctx.save();
+      roundRectPath(ctx, bx + width - 27, by - 9, 26, 15, 4);
+      ctx.fillStyle = '#f59e0b';
+      ctx.fill();
+      ctx.fillStyle = '#0b1120';
+      ctx.font = '800 9px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`→${staged.value}`, bx + width - 14, by - 1);
+      ctx.restore();
+    }
   } else if (comp.type === 'SUB_OUT') {
     const inVal = snapshot.pinValues[pinKey(comp.id, 'in0')] ?? 'Z';
     const isOn = inVal === 1;

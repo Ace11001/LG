@@ -26,7 +26,9 @@
 | `src/components/Hc74InfoModal.tsx` | Interactive 74HC Datasheet & Pinout Reference modal with hover-synced SVG DIP diagram, pin table, warnings, and one-click placement. |
 | `src/core/subcircuits.ts` | Boundary-pin layout, cycle detection (`wouldCreateCycle`), transitive closure bundling, usage cleanup, and `localStorage` IC library. |
 | `src/core/document.ts` | JSON document schema validation (`validateCircuitDocument`), parent wire resync when subcircuit pins change (`syncSubcircuitInstanceWires`), and workspace autosave (`dlls_workspace_v1`). |
-| `src/core/engine.ts` | Headless event-driven delta-cycle simulator with union-find nets, contention detection, oscillation guard (`MAX_DELTA_CYCLES = 256`), implicit `VCC`/`GND` rails, isolated nested `childEngines`, and hierarchical clock collection/toggling. |
+| `src/core/delays.ts` | Realistic per-type propagation delays (`10 ns` Std, Philips/TI `74HC` typicals), internal multi-gate DIP group mapping, and optional Race Variance delay jitter. |
+| `src/core/timing.ts` | Piecewise-constant nanosecond waveform trace helpers and automatic Static-1, Static-0, and Dynamic hazard/glitch detection. |
+| `src/core/engine.ts` | Headless 4-state simulator with cached `NetGraph` by structural topology, Ideal delta-cycle mode, discrete-event nanosecond Timing mode (with inertial delay cancellation & Race Variance), multi-driver contention, oscillation guard, implicit `VCC`/`GND` rails, isolated nested `childEngines`, and hierarchical clocks. |
 | `src/core/geometry.ts` | Grid snapping, Manhattan routing, collinear cleanup, orthogonal endpoint updates (`updateWireEndpointOrthogonal`), hit-testing, segment dragging, T-junction dot detection. |
 | `src/core/autoRoute.ts` | Grid-based obstacle-aware A\* wire router with bend penalty. |
 | `src/core/clipboard.ts` | Copy/paste/duplicate with internal wire filtering, ID remapping, and circuit bounds for Fit-to-View. |
@@ -34,7 +36,7 @@
 | `src/canvas/renderer.ts` | High-DPI Canvas 2D renderer (grid, 4-state wires, junction dots, DIP notches, DIP switches, glowing 1/2/4-digit 7-seg, compact pointed Probe, subcircuit blocks, pin tooltips). |
 | `src/components/CircuitCanvas.tsx` | Canvas interaction state machine (select, pan/hand tool, wire drawing, waypoint/segment dragging, box select, drag-and-drop, double-click subcircuits). |
 | `src/components/TruthTableModal.tsx` | Truth table modal (click a row to apply inputs to the active circuit). |
-| `src/components/WaveformDrawer.tsx` | Auto-scrolling live 4-state timing diagram drawer (64-sample rolling window). |
+| `src/components/WaveformDrawer.tsx` | Dual-mode Timing Diagram drawer: 64-sample rolling window in `Ideal` mode, and proportional nanosecond timeline with zoom (`px/ns`), `T1`/`T2` cursors (`Δt`), shaded hazard highlights, and pinned wires in `Timing` mode. |
 | `src/App.tsx` / `src/App.css` | 2-row CAD toolbar, collapsible left palette + Subcircuits library, breadcrumb bar, right inspector, hierarchical clock scheduler, workspace autosave, validated JSON import/export. |
 | `circuits/*.json` | Hierarchical subcircuit regression test fixtures (`4bit-adder`, `8bit-adder`, `4bit-to-bcd`, `8bit-to-bcd`), verified exhaustively by `src/core/generatedCircuits.test.ts`. |
 
@@ -56,29 +58,39 @@
   * Rendered physical DIP pin numbers (`1..14`/`1..16`) beside pins on canvas, in tooltips, and in the Inspector; added muted `NC` pin pad styling.
   * Added Gated `SR_LATCH` (`GATED_SR_LATCH`) and `D_LATCH` to `Std` mode matching *Pregled spominskih celic*.
   * Built interactive **74HC Datasheet & Pinout Reference** modal (`Hc74InfoModal`) accessible from the toolbar (`74HC Guide`), palette tile info icons, and Inspector.
+* **M3 — Timing Simulation, Static Hazards & Race Conditions (Labs 3 & 5):**
+  * Cached `NetGraph` by structural topology inside `SimulationEngine` (cutting exhaustive `8bit-to-bcd` & `4bit-adder` benchmark runtimes by >2.5×).
+  * Added `Ideal | Timing` toolbar toggle, realistic per-type default propagation delays (`src/core/delays.ts`), Inspector `Propagation Delay (ns)` override (`ComponentProps.delayNs`, validated in `document.ts`), and per-gate scheduling across multi-gate DIPs (`74HC00`, `74HC04`, etc.) with inertial delay cancellation.
+  * Added optional `Race Variance` jitter toggle (reproducing Lab 5b 4-NAND gated SR latch `11 → 00` non-deterministic resolution) and `Stage & Apply` simultaneous input staging (with amber canvas badges and `Enter` shortcut).
+  * Added automatic Static-1 / Static-0 / Dynamic hazard detection (`src/core/timing.ts`) and upgraded `WaveformDrawer` with a proportional nanosecond timeline, zoom (`px/ns`), magnetic-snap `T1`/`T2` cursors with `Δt` readout, shaded glitch highlights, and Inspector Wire Pinning.
 
 ---
 
 ## Active Roadmap (FE Digitalne strukture Alignment)
-* **M3 — Timing Simulation, Static Hazards & Race Conditions (Labs 3 & 5):**
-  * Cache `NetGraph` in `SimulationEngine` by topology for fast multi-event simulation.
-  * Optional **Propagation Delay Mode**: discrete-event nanosecond queue, configurable per-gate $\Delta t$, plus optional slight CMOS delay spread/jitter to realistically reproduce Lab 5b gated SR-latch `11 → 00` race conditions.
-  * Upgrade **Timing Diagram** with nanosecond time axis, zoom/pan, glitch visualization (Lab 3d/3e), and arbitrary wire/gate probing.
 * **M4 — Lab-Report PNG/SVG Export & IEC 60617 Symbols:**
   * Add **IEC 60617** rectangular gate/FF symbol rendering (`&`, `≥1`, `1`, `=1`, bubbles, `>` clock triangle).
-  * High-DPI print-ready **PNG & SVG Exporter** (white background, crisp black lines) supporting both *Simbolni načrt* (symbolic schematic) and *Vezalni načrt* (74HC DIP wiring diagram with optional auto-drawn `VDD`/`GND` bottom bus rails).
+  * High-DPI print-ready **PNG & SVG Exporter** (white background, crisp black lines) supporting both *Simbolni načrt* (symbolic schematic) and *Vezalni načrt* (74HC DIP wiring diagram with optional auto-drawn `VDD`/`GND` bottom bus rails, plus optional `Logic 1`/`0` ties routed to rails).
   * Auto-generated **Parts List / BOM** (*Spisek uporabljenih elementov*).
 * **M5 — Refactor, Desktop-Tool UI Overhaul & Tauri Packaging:**
   * Split monolithic `src/App.tsx` into focused UI components and hooks.
   * **UI/UX Visual Overhaul *(intentionally deferred until M5)*:** Transition from the current dark webapp/gradient style to a crisp, flat, utilitarian desktop EDA/CAD aesthetic (with Light & Dark themes).
   * **Built-in 74HC Demo Circuits *(M5 / later)*:** Optional loadable starter templates demonstrating key 74HC chips & lab patterns (e.g., `74HC390` BCD counter, `74HC139` 3:8 decoder, `74HC00` gated SR latch, static-hazard demo).
+  * **FE Lab Dev-Board Preset *(M5 / later)*:** A ready-to-wire blank canvas preset mirroring the physical lab trainer board — 8-bit input switch bank (`DIP_SW_8`), signal generator (`CLOCK`), BCD 7-segment display, and dual 8-channel red/green LED logic monitors (red = HIGH, green = LOW) for realistic at-home pre-lab validation.
   * Package cross-platform **Tauri** desktop builds (Windows/Linux/macOS) alongside a zero-install web/PWA release.
+
+---
+
+## Future Ideas / Open Design Discussions *(Revisit Later)*
+* **Project-Oriented Workflow (CAD / VS Code-style):**
+  * Concept: Create a project upfront with locked mode/settings (`Std` vs `74HC`, `Ideal` vs `Timing`) and organize circuits like C source/header files (a main entry canvas + separate subcircuit module files/tabs).
+  * Tradeoff to weigh carefully: Strong encapsulation and familiar IDE mental model vs. risk of adding P-SPICE/Vivado-like setup friction that hurts DLLS's lightweight, approachable "open and immediately wire" student UX.
+  * File format note: Currently uses self-contained `.json` (human-readable, git-diffable, ~70 KB even for an 8-bit adder). Before considering a custom binary/text format (high rewrite cost), consider keeping JSON under a dedicated `.dlls` extension (or a `.zip` bundle of JSONs if multi-file projects are ever added in Tauri).
 
 ---
 
 ## Known Behavior & Gotchas
 1. **Truth Table input discovery:** `generateTruthTable()` currently sweeps **`SWITCH`**, **`BUTTON`**, and **`SUB_IN`** components only (up to 6 inputs). It does not sweep `CLOCK` or `DIP_SW_*` sources yet.
-2. **Hazards & race conditions (until M3):** The current zero-delay delta-cycle engine returns only the final stable state per `settle()` call. Static/dynamic hazards are settled out, and symmetric feedback loops hit `MAX_DELTA_CYCLES = 256` (`Oscillation detected`).
+2. **Ideal vs Timing mode:** `Ideal` mode returns only the final zero-delay stable state per `settle()` call; switch to **`Timing`** mode for propagation delays, static/dynamic hazard detection, `Stage & Apply`, and `Race Variance`.
 
 ---
 

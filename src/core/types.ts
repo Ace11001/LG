@@ -31,6 +31,7 @@ export interface PinDef {
 }
 
 export type CircuitMode = 'standard' | '74hc';
+export type SimulationMode = 'ideal' | 'timing';
 
 export type ComponentCategory =
   | 'Sources'
@@ -115,6 +116,8 @@ export interface ComponentProps {
   color?: string;
   /** For SUBCIRCUIT instances referencing doc.subcircuits[subcircuitId] */
   subcircuitId?: string;
+  /** Optional per-component propagation delay override in ns (used in Timing mode) */
+  delayNs?: number;
 }
 
 export interface ComponentInstance {
@@ -171,6 +174,34 @@ export interface NetSnapshot {
   /** Total simulation propagation ticks completed */
   tickCount: number;
   /** Whether the engine detected an oscillation loop on the last settle */
+  oscillating: boolean;
+}
+
+export interface SignalTransition {
+  timeNs: number;
+  value: LogicValue;
+}
+
+export type HazardKind = 'static-1' | 'static-0' | 'dynamic';
+
+export interface DetectedHazard {
+  id: string;
+  channelId: string;
+  kind: HazardKind;
+  startNs: number;
+  endNs: number;
+  widthNs: number;
+}
+
+export interface TimingSettleResult {
+  snapshot: NetSnapshot;
+  startTimeNs: number;
+  endTimeNs: number;
+  /** Transitions recorded during this settle window, keyed by pinKey("compId:pinId") */
+  pinTransitions: Record<string, SignalTransition[]>;
+  /** Transitions recorded during this settle window, keyed by wireId */
+  wireTransitions: Record<string, SignalTransition[]>;
+  /** Whether the engine hit the oscillation / horizon guard */
   oscillating: boolean;
 }
 

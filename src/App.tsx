@@ -32,6 +32,13 @@ import {
   Pencil,
   BookOpen,
   Info,
+  Shuffle,
+  Layers,
+  Check,
+  Pin,
+  PinOff,
+  Clock,
+  X,
 } from 'lucide-react';
 import type {
   CircuitDocument,
@@ -39,10 +46,14 @@ import type {
   ComponentCategory,
   ComponentInstance,
   ComponentType,
+  DetectedHazard,
   NetSnapshot,
   Point,
   Rotation,
+  SignalTransition,
+  SimulationMode,
   SubcircuitDef,
+  TimingSettleResult,
   Wire,
 } from './core/types';
 import { LOGIC_COLORS, pinKey } from './core/types';
@@ -53,6 +64,8 @@ import {
   getPinWorldPosition,
   getPinWorldSide,
 } from './core/components';
+import { getDefaultDelayNs, isDelayConfigurable } from './core/delays';
+import { appendTransitions, detectHazardsInWindow } from './core/timing';
 import {
   collectSubcircuitClosure,
   countSubcircuitUsages,
@@ -85,7 +98,7 @@ import { TruthTableModal } from './components/TruthTableModal';
 import { WaveformDrawer, type WaveformChannel } from './components/WaveformDrawer';
 import { Hc74InfoModal } from './components/Hc74InfoModal';
 import type { Hc74Type } from './core/hc74';
-import type { Camera } from './canvas/renderer';
+import type { Camera, StagedInputChange } from './canvas/renderer';
 
 const STANDARD_CATEGORIES: ComponentCategory[] = [
   'Sources',
@@ -198,6 +211,14 @@ export function App() {
 
   const [isRunning, setIsRunning] = useState(true);
   const [simSpeed, setSimSpeed] = useState(1);
+  const [simMode, setSimMode] = useState<SimulationMode>('ideal');
+  const [raceVariance, setRaceVariance] = useState(false);
+  const [stageMode, setStageMode] = useState(false);
+  const [stagedInputs, setStagedInputs] = useState<Record<string, StagedInputChange>>({});
+  const [pinnedWires, setPinnedWires] = useState<Array<{ wireId: string; label: string }>>([]);
+  const [timingTraces, setTimingTraces] = useState<Record<string, SignalTransition[]>>({});
+  const [timingHazards, setTimingHazards] = useState<DetectedHazard[]>([]);
+  const [timingTimeNs, setTimingTimeNs] = useState(0);
   const [snapToGrid, setSnapToGrid] = useState(true);
   const [showGrid, setShowGrid] = useState(true);
   const [search, setSearch] = useState('');
@@ -263,6 +284,13 @@ export function App() {
     setSelectedCompIds(new Set());
     setSelectedWireIds(new Set());
     setWaveformHistory({});
+    setPinnedWires([]);
+    setStagedInputs({});
+    timingTracesRef.current = {};
+    timingHazardsRef.current = [];
+    setTimingTraces({});
+    setTimingHazards([]);
+    setTimingTimeNs(0);
     setCamera({ x: 0, y: 0, zoom: 1 });
   };
   const [cursorWorld, setCursorWorld] = useState<Point>({ x: 0, y: 0 });
@@ -286,13 +314,125 @@ export function App() {
   activeDocRef.current = activeDoc;
   const navStackRef = useRef(navStack);
   navStackRef.current = navStack;
+  const simModeRef = useRef(simMode);
+  simModeRef.current = simMode;
+  const raceVarianceRef = useRef(raceVariance);
+  raceVarianceRef.current = raceVariance;
+  const stageModeRef = useRef(stageMode);
+  stageModeRef.current = stageMode;
+  const pinnedWiresRef = useRef(pinnedWires);
+  pinnedWiresRef.current = pinnedWires;
+  const timingTracesRef = useRef(timingTraces);
+  const timingHazardsRef = useRef(timingHazards);
 
   const [snapshot, setSnapshot] = useState<NetSnapshot>(() =>
     engineRef.current.settle(doc),
   );
 
+  const recordTimingSettle = useCallback(
+    (result: TimingSettleResult, targetDoc: CircuitDocument) => {
+      const specs = getWaveformChannelSpecs(targetDoc);
+      const pinned = pinnedWiresRef.current;
+      const prevTraces = timingTracesRef.current;
+      const nextTraces: Record<string, SignalTransition[]> = {};
+      const addedHazards: DetectedHazard[] = [];
+
+      for (const spec of specs) {
+        const pk = pinKey(spec.compId, spec.pinId);
+        const currVal = result.snapshot.pinValues[pk] ?? 'Z';
+        const prevTrace = prevTraces[spec.key];
+        const winTrs = result.pinTransitions[pk] ?? [];
+
+        if (!prevTrace || prevTrace.length === 0) {
+          nextTraces[spec.key] =
+            result.startTimeNs === 0 && winTrs.length > 0
+              ? winTrs
+              : [{ timeNs: result.endTimeNs, value: currVal }];
+        } else {
+          const prevVal = prevTrace[prevTrace.length - 1].value;
+          nextTraces[spec.key] = appendTransitions(prevTrace, winTrs);
+          if (result.startTimeNs > 0 && winTrs.length >= 2) {
+            addedHazards.push(...detectHazardsInWindow(spec.key, prevVal, winTrs));
+          }
+        }
+      }
+
+      for (const pw of pinned) {
+        const chKey = `wire:${pw.wireId}`;
+        const currVal = result.snapshot.wireValues[pw.wireId] ?? 'Z';
+        const prevTrace = prevTraces[chKey];
+        const winTrs = result.wireTransitions[pw.wireId] ?? [];
+
+        if (!prevTrace || prevTrace.length === 0) {
+          nextTraces[chKey] =
+            result.startTimeNs === 0 && winTrs.length > 0
+              ? winTrs
+              : [{ timeNs: result.endTimeNs, value: currVal }];
+        } else {
+          const prevVal = prevTrace[prevTrace.length - 1].value;
+          nextTraces[chKey] = appendTransitions(prevTrace, winTrs);
+          if (result.startTimeNs > 0 && winTrs.length >= 2) {
+            addedHazards.push(...detectHazardsInWindow(chKey, prevVal, winTrs));
+          }
+        }
+      }
+
+      timingTracesRef.current = nextTraces;
+      setTimingTraces(nextTraces);
+      setTimingTimeNs(result.endTimeNs);
+
+      if (addedHazards.length > 0) {
+        const merged = [...timingHazardsRef.current, ...addedHazards].slice(-50);
+        timingHazardsRef.current = merged;
+        setTimingHazards(merged);
+      }
+    },
+    [],
+  );
+
   const computeDisplayedSnapshot = useCallback(
-    (rootDoc: CircuitDocument, stack: NavFrame[]): NetSnapshot => {
+    (
+      rootDoc: CircuitDocument,
+      stack: NavFrame[],
+      options?: { initialBaseline?: boolean },
+    ): NetSnapshot => {
+      if (simModeRef.current === 'timing') {
+        const timingOpts = {
+          raceVariance: raceVarianceRef.current,
+          initialBaseline: options?.initialBaseline,
+        };
+        if (stack.length === 0) {
+          const res = engineRef.current.settleTiming(rootDoc, timingOpts);
+          recordTimingSettle(res, rootDoc);
+          return res.snapshot;
+        }
+        const allLive = stack.every((f) => Boolean(f.instanceId));
+        if (allLive) {
+          const res = engineRef.current.settleTiming(rootDoc, timingOpts);
+          const path = stack.map((f) => f.instanceId!);
+          const childSnap = engineRef.current.getChildSnapshotByPath(path);
+          return childSnap ?? res.snapshot;
+        }
+        const activeId = stack[stack.length - 1].subcircuitId;
+        const sub = rootDoc.subcircuits?.[activeId];
+        if (!sub) {
+          const res = engineRef.current.settleTiming(rootDoc, timingOpts);
+          recordTimingSettle(res, rootDoc);
+          return res.snapshot;
+        }
+        const subDoc: CircuitDocument = {
+          version: 1,
+          name: sub.name,
+          mode: sub.mode,
+          components: sub.components,
+          wires: sub.wires,
+          subcircuits: rootDoc.subcircuits,
+        };
+        const res = standaloneEngineRef.current.settleTiming(subDoc, timingOpts);
+        recordTimingSettle(res, subDoc);
+        return res.snapshot;
+      }
+
       const mainSnap = engineRef.current.settle(rootDoc);
       if (stack.length === 0) return mainSnap;
       const allLive = stack.every((f) => Boolean(f.instanceId));
@@ -313,8 +453,34 @@ export function App() {
         subcircuits: rootDoc.subcircuits,
       });
     },
-    [],
+    [recordTimingSettle],
   );
+
+  const handleSwitchSimMode = (nextMode: SimulationMode) => {
+    if (nextMode === simMode) return;
+    simModeRef.current = nextMode;
+    setSimMode(nextMode);
+    setStagedInputs({});
+    if (nextMode === 'ideal') {
+      setStageMode(false);
+      setWaveformHistory({});
+      setSnapshot(computeDisplayedSnapshot(docRef.current, navStackRef.current));
+    } else {
+      engineRef.current.resetTimingClock();
+      standaloneEngineRef.current.resetTimingClock();
+      timingTracesRef.current = {};
+      timingHazardsRef.current = [];
+      setTimingTraces({});
+      setTimingHazards([]);
+      setTimingTimeNs(0);
+      setShowWaveforms(true);
+      setSnapshot(
+        computeDisplayedSnapshot(docRef.current, navStackRef.current, {
+          initialBaseline: true,
+        }),
+      );
+    }
+  };
 
   // Re-settle whenever the document or navigation stack changes
   useEffect(() => {
@@ -340,17 +506,37 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [doc]);
 
-  // Reset waveform channel buffer when switching between Main and subcircuit scopes
+  // Reset waveform channel buffer & pinned wires when switching between Main and subcircuit scopes
   const navScopeKey = navStack.map((f) => `${f.subcircuitId}:${f.instanceId ?? 's'}`).join('/');
   useEffect(() => {
     setWaveformHistory({});
+    setPinnedWires([]);
+    setStagedInputs({});
+    timingTracesRef.current = {};
+    timingHazardsRef.current = [];
+    setTimingTraces({});
+    setTimingHazards([]);
+    setTimingTimeNs(0);
+    engineRef.current.resetTimingClock();
+    standaloneEngineRef.current.resetTimingClock();
   }, [navScopeKey]);
 
-  // Record waveform samples when snapshot advances (capped at 64 samples per channel)
+  // Prune pinned wires if a wire is deleted from the active scope
   useEffect(() => {
-    if (!showWaveforms) return;
+    setPinnedWires((prev) => {
+      if (prev.length === 0) return prev;
+      const wireIds = new Set(activeDoc.wires.map((w) => w.id));
+      const kept = prev.filter((pw) => wireIds.has(pw.wireId));
+      return kept.length === prev.length ? prev : kept;
+    });
+  }, [activeDoc.wires]);
+
+  // Record Ideal-mode waveform samples when snapshot advances (capped at 64 samples per channel)
+  useEffect(() => {
+    if (!showWaveforms || simMode !== 'ideal') return;
     const specs = getWaveformChannelSpecs(activeDocRef.current);
-    if (specs.length === 0) return;
+    const pinned = pinnedWiresRef.current;
+    if (specs.length === 0 && pinned.length === 0) return;
 
     setWaveformHistory((prev) => {
       const next: Record<string, Array<0 | 1 | 'X' | 'Z'>> = {};
@@ -359,9 +545,15 @@ export function App() {
         const arr = prev[spec.key] ? [...prev[spec.key], val] : [val];
         next[spec.key] = arr.length > 64 ? arr.slice(arr.length - 64) : arr;
       }
+      for (const pw of pinned) {
+        const key = `wire:${pw.wireId}`;
+        const val = snapshot.wireValues[pw.wireId] ?? 'Z';
+        const arr = prev[key] ? [...prev[key], val] : [val];
+        next[key] = arr.length > 64 ? arr.slice(arr.length - 64) : arr;
+      }
       return next;
     });
-  }, [snapshot, showWaveforms]);
+  }, [snapshot, showWaveforms, simMode]);
 
   // Independent per-clock frequency scheduler (supports nested subcircuit & standalone clocks)
   useEffect(() => {
@@ -932,6 +1124,20 @@ export function App() {
 
   const handleToggleSwitch = useCallback(
     (id: string) => {
+      if (simModeRef.current === 'timing' && stageModeRef.current) {
+        const comp = activeDocRef.current.components.find((c) => c.id === id);
+        if (!comp || (comp.type !== 'SWITCH' && comp.type !== 'BUTTON')) return;
+        const committed: 0 | 1 = comp.props.value === 1 ? 1 : 0;
+        setStagedInputs((prev) => {
+          const currVal: 0 | 1 = prev[id]?.value ?? committed;
+          const nextVal: 0 | 1 = currVal === 1 ? 0 : 1;
+          const next = { ...prev };
+          if (nextVal === committed) delete next[id];
+          else next[id] = { value: nextVal };
+          return next;
+        });
+        return;
+      }
       updateActiveLive((scope) => {
         const comp = scope.components.find((c) => c.id === id);
         if (comp && comp.type === 'SWITCH') {
@@ -949,6 +1155,20 @@ export function App() {
         showNotice('Live instance view: toggle inputs in the parent circuit.');
         return;
       }
+      if (simModeRef.current === 'timing' && stageModeRef.current) {
+        const comp = activeDocRef.current.components.find((c) => c.id === id);
+        if (!comp || comp.type !== 'SUB_IN') return;
+        const committed: 0 | 1 = comp.props.value === 1 ? 1 : 0;
+        setStagedInputs((prev) => {
+          const currVal: 0 | 1 = prev[id]?.value ?? committed;
+          const nextVal: 0 | 1 = currVal === 1 ? 0 : 1;
+          const next = { ...prev };
+          if (nextVal === committed) delete next[id];
+          else next[id] = { value: nextVal };
+          return next;
+        });
+        return;
+      }
       updateActiveLive((scope) => {
         const comp = scope.components.find((c) => c.id === id);
         if (comp && comp.type === 'SUB_IN') {
@@ -961,6 +1181,24 @@ export function App() {
 
   const handleToggleDipBit = useCallback(
     (id: string, bitIndex: number) => {
+      if (simModeRef.current === 'timing' && stageModeRef.current) {
+        const comp = activeDocRef.current.components.find((c) => c.id === id);
+        if (!comp || (comp.type !== 'DIP_SW_4' && comp.type !== 'DIP_SW_8')) return;
+        const count = comp.type === 'DIP_SW_4' ? 4 : 8;
+        const committedBits: Array<0 | 1> = Array.from({ length: count }, (_, i) =>
+          comp.props.bits?.[i] === 1 ? 1 : 0,
+        );
+        setStagedInputs((prev) => {
+          const baseBits = prev[id]?.bits ? [...prev[id].bits!] : [...committedBits];
+          baseBits[bitIndex] = baseBits[bitIndex] === 1 ? 0 : 1;
+          const differs = baseBits.some((b, i) => b !== committedBits[i]);
+          const next = { ...prev };
+          if (!differs) delete next[id];
+          else next[id] = { bits: baseBits };
+          return next;
+        });
+        return;
+      }
       updateActiveLive((scope) => {
         const comp = scope.components.find((c) => c.id === id);
         if (comp && (comp.type === 'DIP_SW_4' || comp.type === 'DIP_SW_8')) {
@@ -975,6 +1213,57 @@ export function App() {
     },
     [updateActiveLive],
   );
+
+  const stagedCount = useMemo(() => {
+    let count = 0;
+    for (const [compId, change] of Object.entries(stagedInputs)) {
+      const comp = activeDoc.components.find((c) => c.id === compId);
+      if (!comp) continue;
+      if (change.value !== undefined) {
+        const committed = comp.props.value === 1 ? 1 : 0;
+        if (change.value !== committed) count++;
+      } else if (change.bits) {
+        for (let i = 0; i < change.bits.length; i++) {
+          const committed = comp.props.bits?.[i] === 1 ? 1 : 0;
+          if (change.bits[i] !== committed) count++;
+        }
+      }
+    }
+    return count;
+  }, [stagedInputs, activeDoc.components]);
+
+  const handleApplyStaged = useCallback(() => {
+    if (Object.keys(stagedInputs).length === 0) return;
+    const batch = stagedInputs;
+    setStagedInputs({});
+    updateActiveLive((scope) => {
+      for (const [compId, change] of Object.entries(batch)) {
+        const comp = scope.components.find((c) => c.id === compId);
+        if (!comp) continue;
+        if (change.value !== undefined) {
+          comp.props.value = change.value;
+        }
+        if (change.bits) {
+          comp.props.bits = [...change.bits];
+        }
+      }
+    });
+  }, [stagedInputs, updateActiveLive]);
+
+  // Press Enter to apply staged inputs simultaneously in Timing mode
+  useEffect(() => {
+    if (simMode !== 'timing' || stagedCount === 0) return;
+    const onEnter = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        handleApplyStaged();
+      }
+    };
+    window.addEventListener('keydown', onEnter);
+    return () => window.removeEventListener('keydown', onEnter);
+  }, [simMode, stagedCount, handleApplyStaged]);
 
   const handleSetButton = useCallback(
     (id: string, value: 0 | 1) => {
@@ -1046,8 +1335,71 @@ export function App() {
     clockPhaseRef.current.clear();
     engineRef.current.reset();
     standaloneEngineRef.current.reset();
-    setSnapshot(computeDisplayedSnapshot(doc, navStack));
+    setStagedInputs({});
+    setWaveformHistory({});
+    timingTracesRef.current = {};
+    timingHazardsRef.current = [];
+    setTimingTraces({});
+    setTimingHazards([]);
+    setTimingTimeNs(0);
+    setSnapshot(computeDisplayedSnapshot(doc, navStack, { initialBaseline: true }));
   };
+
+  const handleClearWaveforms = () => {
+    if (simMode === 'timing') {
+      engineRef.current.resetTimingClock();
+      standaloneEngineRef.current.resetTimingClock();
+      timingTracesRef.current = {};
+      timingHazardsRef.current = [];
+      setTimingTraces({});
+      setTimingHazards([]);
+      setTimingTimeNs(0);
+      setSnapshot(computeDisplayedSnapshot(doc, navStack, { initialBaseline: true }));
+    } else {
+      setWaveformHistory({});
+    }
+  };
+
+  const handleTogglePinWire = useCallback(
+    (wireId: string) => {
+      setPinnedWires((prev) => {
+        const exists = prev.some((pw) => pw.wireId === wireId);
+        if (exists) {
+          return prev.filter((pw) => pw.wireId !== wireId);
+        }
+        const label = `Net ${prev.length + 1}`;
+        // Seed initial trace value if currently in Timing mode
+        if (simModeRef.current === 'timing') {
+          const chKey = `wire:${wireId}`;
+          const val = snapshot.wireValues[wireId] ?? 'Z';
+          const nextTraces = {
+            ...timingTracesRef.current,
+            [chKey]: [{ timeNs: timingTimeNs, value: val }],
+          };
+          timingTracesRef.current = nextTraces;
+          setTimingTraces(nextTraces);
+        }
+        return [...prev, { wireId, label }];
+      });
+      setShowWaveforms(true);
+    },
+    [snapshot.wireValues, timingTimeNs],
+  );
+
+  const handleUnpinWire = useCallback((wireId: string) => {
+    setPinnedWires((prev) => prev.filter((pw) => pw.wireId !== wireId));
+  }, []);
+
+  const handleRenamePinnedWire = useCallback((wireId: string, label: string) => {
+    setPinnedWires((prev) =>
+      prev.map((pw) => (pw.wireId === wireId ? { ...pw, label } : pw)),
+    );
+  }, []);
+
+  const pinnedWireIds = useMemo(
+    () => new Set(pinnedWires.map((pw) => pw.wireId)),
+    [pinnedWires],
+  );
 
   const handleAutoRouteWire = useCallback(
     (wire: Wire) => {
@@ -1082,12 +1434,26 @@ export function App() {
   };
 
   const waveformChannels = useMemo<WaveformChannel[]>(() => {
-    return getWaveformChannelSpecs(activeDoc).map((spec) => ({
+    const pinChannels: WaveformChannel[] = getWaveformChannelSpecs(activeDoc).map((spec) => ({
       id: spec.key,
       label: spec.label,
+      sourceKind: 'pin',
       samples: waveformHistory[spec.key] ?? [],
+      transitions: timingTraces[spec.key] ?? [],
     }));
-  }, [activeDoc, waveformHistory]);
+    const wireChannels: WaveformChannel[] = pinnedWires.map((pw) => {
+      const key = `wire:${pw.wireId}`;
+      return {
+        id: key,
+        label: pw.label.trim() || 'Net',
+        sourceKind: 'wire',
+        wireId: pw.wireId,
+        samples: waveformHistory[key] ?? [],
+        transitions: timingTraces[key] ?? [],
+      };
+    });
+    return [...pinChannels, ...wireChannels];
+  }, [activeDoc, waveformHistory, timingTraces, pinnedWires]);
 
   const handleExport = () => {
     const safeName = (doc.name.trim() || 'untitled-circuit')
@@ -1122,6 +1488,13 @@ export function App() {
         engineRef.current.reset();
         standaloneEngineRef.current.reset();
         setWaveformHistory({});
+        setPinnedWires([]);
+        setStagedInputs({});
+        timingTracesRef.current = {};
+        timingHazardsRef.current = [];
+        setTimingTraces({});
+        setTimingHazards([]);
+        setTimingTimeNs(0);
         setSelectedCompIds(new Set());
         setSelectedWireIds(new Set());
         setNavStack([]);
@@ -1239,6 +1612,22 @@ export function App() {
                 74HC
               </button>
             </div>
+            <div className="mode-toggle" role="group" aria-label="Simulation Timing Mode">
+              <button
+                className={`mode-btn ${simMode === 'ideal' ? 'active' : ''}`}
+                onClick={() => handleSwitchSimMode('ideal')}
+                title="Ideal zero-delay logic simulation (0 ns)"
+              >
+                Ideal
+              </button>
+              <button
+                className={`mode-btn ${simMode === 'timing' ? 'active timing' : ''}`}
+                onClick={() => handleSwitchSimMode('timing')}
+                title="Nanosecond propagation delay simulation with static-hazard & race detection"
+              >
+                Timing
+              </button>
+            </div>
           </div>
 
           <div className="toolbar-group toolbar-group-end">
@@ -1324,6 +1713,54 @@ export function App() {
               />
             </label>
           </div>
+
+          {simMode === 'timing' && (
+            <div className="toolbar-group timing-controls-group">
+              <button
+                className={`tb-btn ${raceVariance ? 'active-amber' : ''}`}
+                onClick={() => setRaceVariance((v) => !v)}
+                title="Race Variance: add small random per-gate delay jitter so symmetric latches resolve non-deterministically (Lab 5b)"
+              >
+                <Shuffle size={14} />
+                <span>Variance</span>
+              </button>
+              <button
+                className={`tb-btn ${stageMode ? 'active-amber' : ''}`}
+                onClick={() => {
+                  setStageMode((s) => {
+                    if (s) setStagedInputs({});
+                    return !s;
+                  });
+                }}
+                title="Stage & Apply: queue multiple switch/DIP/button clicks without settling, then Apply simultaneously at the same nanosecond"
+              >
+                <Layers size={14} />
+                <span>Stage</span>
+              </button>
+              {(stageMode || stagedCount > 0) && (
+                <>
+                  <button
+                    className={`tb-btn ${stagedCount > 0 ? 'apply-ready' : ''}`}
+                    onClick={handleApplyStaged}
+                    disabled={stagedCount === 0}
+                    title="Apply all staged inputs simultaneously at the exact same nanosecond"
+                  >
+                    <Check size={14} />
+                    <span>Apply{stagedCount > 0 ? ` (${stagedCount})` : ''}</span>
+                  </button>
+                  {stagedCount > 0 && (
+                    <button
+                      className="tb-btn"
+                      onClick={() => setStagedInputs({})}
+                      title="Discard staged input changes"
+                    >
+                      <X size={13} />
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          )}
 
           <div className="toolbar-group">
             <button
@@ -1586,27 +2023,47 @@ export function App() {
             {mode === 'standard' && (
               <button
                 className="secondary-btn"
-                onClick={() =>
+                onClick={() => {
+                  engineRef.current.reset();
+                  standaloneEngineRef.current.reset();
+                  setStagedInputs({});
+                  setPinnedWires([]);
+                  setWaveformHistory({});
+                  timingTracesRef.current = {};
+                  timingHazardsRef.current = [];
+                  setTimingTraces({});
+                  setTimingHazards([]);
+                  setTimingTimeNs(0);
                   commitDoc((draft) => {
                     const demo = createStarterCircuit();
                     draft.name = demo.name;
                     draft.mode = 'standard';
                     draft.components = demo.components;
                     draft.wires = demo.wires;
-                  })
-                }
+                  });
+                }}
               >
                 Load Starter Demo
               </button>
             )}
             <button
               className="secondary-btn subtle"
-              onClick={() =>
+              onClick={() => {
+                engineRef.current.resetTimingClock();
+                standaloneEngineRef.current.resetTimingClock();
+                setStagedInputs({});
+                setPinnedWires([]);
+                setWaveformHistory({});
+                timingTracesRef.current = {};
+                timingHazardsRef.current = [];
+                setTimingTraces({});
+                setTimingHazards([]);
+                setTimingTimeNs(0);
                 commitActive((scope) => {
                   scope.components = [];
                   scope.wires = [];
-                })
-              }
+                });
+              }}
             >
               Clear Canvas
             </button>
@@ -1715,12 +2172,19 @@ export function App() {
               onDropSubcircuit={handleAddSubcircuitInstance}
               onCursorMove={setCursorWorld}
               toolMode={toolMode}
+              stageMode={simMode === 'timing' && stageMode}
+              stagedInputs={stagedInputs}
+              pinnedWireIds={pinnedWireIds}
             />
           </div>
           {showWaveforms && (
             <WaveformDrawer
+              simMode={simMode}
               channels={waveformChannels}
-              onClear={() => setWaveformHistory({})}
+              currentTimeNs={timingTimeNs}
+              hazards={timingHazards}
+              onUnpinWire={handleUnpinWire}
+              onClear={handleClearWaveforms}
               onClose={() => setShowWaveforms(false)}
             />
           )}
@@ -1974,6 +2438,52 @@ export function App() {
                 </div>
               </div>
 
+              {isDelayConfigurable(selectedComp.type) && (
+                <div className="prop-field">
+                  <label className="prop-label-inline">
+                    <Clock size={11} />
+                    <span>Propagation Delay (ns)</span>
+                  </label>
+                  <div className="delay-input-row">
+                    <input
+                      type="number"
+                      min={0}
+                      max={500}
+                      step={1}
+                      value={selectedComp.props.delayNs ?? ''}
+                      placeholder={`Default (${getDefaultDelayNs(selectedComp.type)} ns)`}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        const parsed = raw === '' ? undefined : Math.max(0, Math.min(500, Number(raw)));
+                        if (parsed !== undefined && !Number.isFinite(parsed)) return;
+                        updateActiveLive((scope) => {
+                          const c = scope.components.find((x) => x.id === selectedComp.id);
+                          if (c) c.props.delayNs = parsed;
+                        });
+                      }}
+                    />
+                    {selectedComp.props.delayNs !== undefined && (
+                      <button
+                        className="tb-btn"
+                        onClick={() => {
+                          updateActiveLive((scope) => {
+                            const c = scope.components.find((x) => x.id === selectedComp.id);
+                            if (c) delete c.props.delayNs;
+                          });
+                        }}
+                        title="Reset to default datasheet delay"
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
+                  <span className="prop-hint">
+                    Typical: {getDefaultDelayNs(selectedComp.type)} ns{' '}
+                    {simMode === 'timing' ? '(active)' : '(switch to Timing mode)'}
+                  </span>
+                </div>
+              )}
+
               <div className="pin-readout">
                 <div className="palette-heading">Live Pin States</div>
                 {getComponentPins(selectedComp, doc.subcircuits).map((pin) => {
@@ -2025,6 +2535,40 @@ export function App() {
                         <span>Multi-driver short detected! Two outputs are driving conflicting values onto this net.</span>
                       </div>
                     )}
+                    {(() => {
+                      const pinned = pinnedWires.find((pw) => pw.wireId === selectedWire.id);
+                      return (
+                        <>
+                          <button
+                            className={`secondary-btn ${pinned ? 'pinned-active' : ''}`}
+                            onClick={() => handleTogglePinWire(selectedWire.id)}
+                            title={
+                              pinned
+                                ? 'Remove this wire from the Timing Diagram'
+                                : 'Probe this internal net directly in the Timing Diagram'
+                            }
+                          >
+                            <span className="btn-inline">
+                              {pinned ? <PinOff size={13} /> : <Pin size={13} />}
+                              {pinned ? 'Unpin from Timing Diagram' : 'Pin to Timing Diagram'}
+                            </span>
+                          </button>
+                          {pinned && (
+                            <div className="prop-field">
+                              <label>Probe Label</label>
+                              <input
+                                type="text"
+                                value={pinned.label}
+                                placeholder="Net name (e.g. S_n, P1)"
+                                onChange={(e) =>
+                                  handleRenamePinnedWire(selectedWire.id, e.target.value)
+                                }
+                              />
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
                     <button
                       className="secondary-btn"
                       onClick={() => handleAutoRouteWire(selectedWire)}
@@ -2168,6 +2712,9 @@ export function App() {
           )}
           <span>{activeDoc.components.length} blocks</span>
           <span>{activeDoc.wires.length} wires</span>
+          {simMode === 'timing' && (
+            <span className="status-time-ns">{timingTimeNs} ns</span>
+          )}
           <span>Tick {snapshot.tickCount}</span>
           <span>
             ({cursorWorld.x}, {cursorWorld.y})

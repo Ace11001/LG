@@ -39,6 +39,7 @@ import {
   PinOff,
   Clock,
   X,
+  Printer,
 } from 'lucide-react';
 import type {
   CircuitDocument,
@@ -97,7 +98,9 @@ import { CircuitCanvas } from './components/CircuitCanvas';
 import { TruthTableModal } from './components/TruthTableModal';
 import { WaveformDrawer, type WaveformChannel } from './components/WaveformDrawer';
 import { Hc74InfoModal } from './components/Hc74InfoModal';
+import { ExportModal } from './components/ExportModal';
 import type { Hc74Type } from './core/hc74';
+import type { SymbolStyle } from './core/iec60617';
 import type { Camera, StagedInputChange } from './canvas/renderer';
 
 const STANDARD_CATEGORIES: ComponentCategory[] = [
@@ -225,6 +228,8 @@ export function App() {
   const [showWaveforms, setShowWaveforms] = useState(false);
   const [truthTableResult, setTruthTableResult] = useState<TruthTableResult | null>(null);
   const [hcInfoType, setHcInfoType] = useState<Hc74Type | null>(null);
+  const [showExportModal, setShowExportModal] = useState(false);
+  const [symbolStyle, setSymbolStyle] = useState<SymbolStyle>('block');
   const [waveformHistory, setWaveformHistory] = useState<Record<string, Array<0 | 1 | 'X' | 'Z'>>>({});
   const [openCategories, setOpenCategories] = useState<Set<ComponentCategory>>(
     () =>
@@ -1663,7 +1668,15 @@ export function App() {
             </button>
             <button className="tb-btn" onClick={handleExport} title="Export Circuit JSON">
               <Download size={15} />
-              <span>Export</span>
+              <span>JSON</span>
+            </button>
+            <button
+              className="tb-btn"
+              onClick={() => setShowExportModal(true)}
+              title="Export print-ready Lab Report SVG / PNG schematic & Parts List (BOM)"
+            >
+              <Printer size={15} />
+              <span>Lab Export</span>
             </button>
           </div>
         </div>
@@ -1806,6 +1819,15 @@ export function App() {
           </div>
 
           <div className="toolbar-group toolbar-group-end">
+            {mode === 'standard' && (
+              <button
+                className={`tb-btn ${symbolStyle === 'iec' ? 'active' : ''}`}
+                onClick={() => setSymbolStyle((s) => (s === 'iec' ? 'block' : 'iec'))}
+                title="Toggle IEC 60617 rectangular gate & flip-flop symbols (&, ≥1, =1, 1, bubbles)"
+              >
+                <span>IEC 60617</span>
+              </button>
+            )}
             <button
               className={`tb-btn ${snapToGrid ? 'active' : ''}`}
               onClick={() => setSnapToGrid((s) => !s)}
@@ -2175,6 +2197,7 @@ export function App() {
               stageMode={simMode === 'timing' && stageMode}
               stagedInputs={stagedInputs}
               pinnedWireIds={pinnedWireIds}
+              symbolStyle={symbolStyle}
             />
           </div>
           {showWaveforms && (
@@ -2736,6 +2759,10 @@ export function App() {
           onClose={() => setHcInfoType(null)}
           onPlaceChip={mode === '74hc' ? (type) => handleAddComponent(type) : undefined}
         />
+      )}
+
+      {showExportModal && (
+        <ExportModal doc={activeDoc} onClose={() => setShowExportModal(false)} />
       )}
     </div>
   );

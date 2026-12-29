@@ -22,6 +22,12 @@ import {
 } from '../core/components';
 import { getSubcircuitShortName } from '../core/subcircuits';
 import { computeJunctionDots } from '../core/geometry';
+import {
+  getIecSpec,
+  isIecClockPin,
+  isIecInvertedPin,
+  type SymbolStyle,
+} from '../core/iec60617';
 
 export interface Camera {
   x: number;
@@ -63,6 +69,8 @@ export interface RenderOverlayState {
   stagedInputs?: Record<string, StagedInputChange>;
   /** Wire IDs currently pinned to the Timing Diagram */
   pinnedWireIds?: Set<string>;
+  /** Canvas rendering style for standard logic gates/FFs ('block' or 'iec') */
+  symbolStyle?: SymbolStyle;
 }
 
 export function renderCircuit(
@@ -197,12 +205,23 @@ export function renderCircuit(
   }
 
   // Components
+  const symbolStyle = overlay.symbolStyle ?? 'block';
   for (const comp of doc.components) {
     const isSelected = overlay.selectedComponentIds.has(comp.id);
     const isHovered =
       overlay.hover.kind === 'component' && overlay.hover.componentId === comp.id;
     const staged = overlay.stagedInputs?.[comp.id];
-    drawComponent(ctx, comp, snapshot, isSelected, isHovered, overlay.hover, doc.subcircuits, staged);
+    drawComponent(
+      ctx,
+      comp,
+      snapshot,
+      isSelected,
+      isHovered,
+      overlay.hover,
+      doc.subcircuits,
+      staged,
+      symbolStyle,
+    );
   }
 
   // Pin hover tooltip (drawn on top in world space, scaled inversely by zoom)
@@ -332,6 +351,7 @@ function drawComponent(
   hover: HoverTarget,
   subcircuits?: Record<string, SubcircuitDef>,
   staged?: StagedInputChange,
+  symbolStyle: SymbolStyle = 'block',
 ): void {
   const def = COMPONENT_DEFS[comp.type];
   const { width, height } = getComponentSizePx(comp, subcircuits);
@@ -751,8 +771,9 @@ function drawComponent(
     ctx.textBaseline = 'middle';
     ctx.fillText(`${freq} Hz`, -8, 12);
   } else {
-    // Standard IC rectangle for gates & combinational/sequential blocks
+    // Standard IC rectangle (or IEC 60617 rectangular symbol) for gates & sequential blocks
     const isHC = def.library === '74hc';
+    const iec = !isHC && symbolStyle === 'iec' ? getIecSpec(comp.type) : undefined;
     ctx.fillStyle = isHC ? '#0f1b2e' : '#131c31';
     ctx.fill();
     ctx.lineWidth = isSelected ? 2.2 : 1.5;
@@ -762,16 +783,20 @@ function drawComponent(
         ? '#64748b'
         : isHC
           ? '#0e7490'
-          : '#334155';
+          : iec
+            ? '#475569'
+            : '#334155';
     ctx.stroke();
 
-    // Subtle header tint bar
-    ctx.save();
-    roundRectPath(ctx, bx + 1, by + 1, width - 2, height - 2, 5);
-    ctx.clip();
-    ctx.fillStyle = isHC ? '#134e5e' : '#1a2540';
-    ctx.fillRect(bx, by, width, 16);
-    ctx.restore();
+    // Subtle header tint bar (omitted on crisp IEC 60617 symbols)
+    if (!iec) {
+      ctx.save();
+      roundRectPath(ctx, bx + 1, by + 1, width - 2, height - 2, 5);
+      ctx.clip();
+      ctx.fillStyle = isHC ? '#134e5e' : '#1a2540';
+      ctx.fillRect(bx, by, width, 16);
+      ctx.restore();
+    }
 
     // Classic DIP-package semicircle notch at top center for 74HC chips
     if (isHC) {
@@ -786,14 +811,39 @@ function drawComponent(
       ctx.restore();
     }
 
-    // Title text centered inside block
-    ctx.fillStyle = isHC ? '#a5f3fc' : '#e2e8f0';
+    // Title text (or IEC 60617 qualifying symbol &, >=1, =1, 1, SR, D, JK, T...)
+    ctx.fillStyle = isHC ? '#a5f3fc' : iec ? '#f8fafc' : '#e2e8f0';
     ctx.font = isHC
       ? 'bold 10.5px ui-monospace, SFMono-Regular, Menlo, monospace'
-      : 'bold 12px Inter, system-ui, sans-serif';
+      : iec
+        ? 'bold 14px Inter, system-ui, sans-serif'
+        : 'bold 12px Inter, system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(def.shortName, 0, height <= 40 ? 1 : isHC ? by + 10 : 0);
+    const labelY = iec
+      ? height <= 40
+        ? 1
+        : by + 14
+      : height <= 40
+        ? 1
+        : isHC
+          ? by + 10
+          : 0;
+    ctx.fillText(iec ? iec.qualifier : def.shortName, 0, labelY);
+
+    // Optional IEC tri-state marker (▽)
+    if (iec?.tristate) {
+      ctx.save();
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(bx + width - 16, 4);
+      ctx.lineTo(bx + width - 8, 4);
+      ctx.lineTo(bx + width - 12, 11);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   // Optional custom label drawn cleanly above component
@@ -817,6 +867,8 @@ function drawComponent(
   }
 
   // Pin labels inside rectangle (only for blocks large enough)
+  const iecSpec =
+    def.library !== '74hc' && symbolStyle === 'iec' ? getIecSpec(comp.type) : undefined;
   ctx.font = '600 8.5px ui-monospace, SFMono-Regular, Menlo, monospace';
   for (const pin of pins) {
     ctx.fillStyle =
@@ -843,9 +895,14 @@ function drawComponent(
     ) {
       continue;
     }
+    if (iecSpec?.hideDefaultGatePinLabels) {
+      continue;
+    }
+    const pinLabelText = iecSpec?.pinLabels?.[pin.id] ?? pin.label;
     if (pin.side === 'left') {
-      // Optional rising-edge clock triangle marker inside flip-flop & counter blocks
+      // Rising-edge clock triangle marker inside flip-flop & counter blocks
       const isClkPin =
+        (iecSpec && isIecClockPin(comp.type, pin.id)) ||
         ((comp.type === 'D_FF' || comp.type === 'JK_FF' || comp.type === 'T_FF') &&
           pin.id === 'clk') ||
         (comp.type === 'HC74' && (pin.id === 'clk1' || pin.id === 'clk2')) ||
@@ -860,27 +917,31 @@ function drawComponent(
         ctx.lineTo(lx + 1, ly + 5);
         ctx.stroke();
         ctx.restore();
+        if (pinLabelText) {
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(pinLabelText, lx + 11, ly + 0.5);
+        }
+      } else if (pinLabelText) {
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
-        ctx.fillText(pin.label, lx + 11, ly + 0.5);
-      } else {
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(pin.label, lx + 8, ly + 0.5);
+        ctx.fillText(pinLabelText, lx + 8, ly + 0.5);
       }
-    } else if (pin.side === 'right') {
+    } else if (pin.side === 'right' && pinLabelText) {
       ctx.textAlign = 'right';
       ctx.textBaseline = 'middle';
-      ctx.fillText(pin.label, lx - 8, ly + 0.5);
-    } else if (pin.side === 'bottom') {
-      const shortLabel = pin.label.includes('.') ? pin.label.split('.')[1] : pin.label;
+      ctx.fillText(pinLabelText, lx - 8, ly + 0.5);
+    } else if (pin.side === 'bottom' && pinLabelText) {
+      const shortLabel = pinLabelText.includes('.')
+        ? pinLabelText.split('.')[1]
+        : pinLabelText;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
       ctx.fillText(shortLabel, lx, ly - 8);
-    } else if (pin.side === 'top') {
+    } else if (pin.side === 'top' && pinLabelText) {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
-      ctx.fillText(pin.label, lx, ly + 8);
+      ctx.fillText(pinLabelText, lx, ly + 8);
     }
   }
 
@@ -888,7 +949,7 @@ function drawComponent(
 
   // Draw pins in world space so they stay crisp & exact
   for (const pin of pins) {
-    drawPin(ctx, comp, pin, snapshot, hover, subcircuits);
+    drawPin(ctx, comp, pin, snapshot, hover, subcircuits, symbolStyle);
   }
 }
 
@@ -899,6 +960,7 @@ function drawPin(
   snapshot: NetSnapshot,
   hover: HoverTarget,
   subcircuits?: Record<string, SubcircuitDef>,
+  symbolStyle: SymbolStyle = 'block',
 ): void {
   const pos = getPinWorldPosition(comp, pin, subcircuits);
   const side = getPinWorldSide(comp, pin);
@@ -937,13 +999,25 @@ function drawPin(
     ctx.lineWidth = isHovered ? 2 : 1.2;
     ctx.stroke();
   } else {
-    ctx.beginPath();
-    ctx.arc(pos.x, pos.y, isHovered ? PIN_RADIUS + 2 : PIN_RADIUS - 0.5, 0, Math.PI * 2);
-    ctx.fillStyle = isHovered ? '#f8fafc' : LOGIC_COLORS[val];
-    ctx.fill();
-    ctx.strokeStyle = isHovered ? '#3b82f6' : '#0b1120';
-    ctx.lineWidth = isHovered ? 2 : 1.5;
-    ctx.stroke();
+    const isIecBubble = symbolStyle === 'iec' && isIecInvertedPin(comp.type, pin.id);
+    if (isIecBubble) {
+      // Crisp IEC 60617 output negation bubble ○
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, isHovered ? PIN_RADIUS + 2 : PIN_RADIUS + 0.5, 0, Math.PI * 2);
+      ctx.fillStyle = isHovered ? '#f8fafc' : '#0b1120';
+      ctx.fill();
+      ctx.strokeStyle = isHovered ? '#3b82f6' : LOGIC_COLORS[val];
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, isHovered ? PIN_RADIUS + 2 : PIN_RADIUS - 0.5, 0, Math.PI * 2);
+      ctx.fillStyle = isHovered ? '#f8fafc' : LOGIC_COLORS[val];
+      ctx.fill();
+      ctx.strokeStyle = isHovered ? '#3b82f6' : '#0b1120';
+      ctx.lineWidth = isHovered ? 2 : 1.5;
+      ctx.stroke();
+    }
   }
 
   // Physical DIP pin number drawn subtly outside the pin edge

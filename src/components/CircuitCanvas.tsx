@@ -31,6 +31,7 @@ import {
   type HoverTarget,
   type StagedInputChange,
 } from '../canvas/renderer';
+import type { SymbolStyle } from '../core/iec60617';
 
 interface CircuitCanvasProps {
   doc: CircuitDocument;
@@ -57,6 +58,7 @@ interface CircuitCanvasProps {
   stageMode?: boolean;
   stagedInputs?: Record<string, StagedInputChange>;
   pinnedWireIds?: Set<string>;
+  symbolStyle?: SymbolStyle;
 }
 
 type InteractionMode =
@@ -121,6 +123,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   stageMode,
   stagedInputs,
   pinnedWireIds,
+  symbolStyle,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -279,6 +282,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       showGrid,
       stagedInputs,
       pinnedWireIds,
+      symbolStyle,
     });
   }, [
     size,
@@ -294,6 +298,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     showGrid,
     stagedInputs,
     pinnedWireIds,
+    symbolStyle,
   ]);
 
   const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {

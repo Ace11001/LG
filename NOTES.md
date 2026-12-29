@@ -33,7 +33,11 @@
 | `src/core/autoRoute.ts` | Grid-based obstacle-aware A\* wire router with bend penalty. |
 | `src/core/clipboard.ts` | Copy/paste/duplicate with internal wire filtering, ID remapping, and circuit bounds for Fit-to-View. |
 | `src/core/truthTable.ts` | Exhaustive truth table generator (up to 6 `SWITCH`/`BUTTON`/`SUB_IN` inputs → 64 rows). |
-| `src/canvas/renderer.ts` | High-DPI Canvas 2D renderer (grid, 4-state wires, junction dots, DIP notches, DIP switches, glowing 1/2/4-digit 7-seg, compact pointed Probe, subcircuit blocks, pin tooltips). |
+| `src/core/iec60617.ts` | IEC 60617 qualifying symbols (`&`, `≥1`, `=1`, `1`, `▽`, `Σ`, `MUX`, `DMUX`, `X/Y`, `SR`, `D`, `JK`, `T`), negation bubbles (`○`), and dynamic clock triangles (`>`). |
+| `src/core/bom.ts` | Deterministic schematic designator assignment (`IC1`, `G1`, `SW1`…), grouped Parts List / BOM generator with 74HC gate/unit utilization, plus Markdown and CSV formatters. |
+| `src/core/exporter.ts` | Print-ready white-background SVG & Hi-DPI PNG schematic exporter supporting *Simbolni načrt* (IEC 60617), *Vezalni načrt* (74HC DIP with auto-drawn `VDD`/`GND` bus rails & `Logic 1`/`0` rail ties), and embedded BOM tables. |
+| `src/components/ExportModal.tsx` | Lab Report Export & BOM modal with live print preview, SVG/PNG (2×/3×/4×) downloads, and copyable Markdown / CSV Parts List. |
+| `src/canvas/renderer.ts` | High-DPI Canvas 2D renderer (grid, 4-state wires, junction dots, DIP notches, DIP switches, glowing 1/2/4-digit 7-seg, compact pointed Probe, subcircuit blocks, IEC 60617 symbol toggle, staged input badges, pinned wire markers, pin tooltips). |
 | `src/components/CircuitCanvas.tsx` | Canvas interaction state machine (select, pan/hand tool, wire drawing, waypoint/segment dragging, box select, drag-and-drop, double-click subcircuits). |
 | `src/components/TruthTableModal.tsx` | Truth table modal (click a row to apply inputs to the active circuit). |
 | `src/components/WaveformDrawer.tsx` | Dual-mode Timing Diagram drawer: 64-sample rolling window in `Ideal` mode, and proportional nanosecond timeline with zoom (`px/ns`), `T1`/`T2` cursors (`Δt`), shaded hazard highlights, and pinned wires in `Timing` mode. |
@@ -63,14 +67,14 @@
   * Added `Ideal | Timing` toolbar toggle, realistic per-type default propagation delays (`src/core/delays.ts`), Inspector `Propagation Delay (ns)` override (`ComponentProps.delayNs`, validated in `document.ts`), and per-gate scheduling across multi-gate DIPs (`74HC00`, `74HC04`, etc.) with inertial delay cancellation.
   * Added optional `Race Variance` jitter toggle (reproducing Lab 5b 4-NAND gated SR latch `11 → 00` non-deterministic resolution) and `Stage & Apply` simultaneous input staging (with amber canvas badges and `Enter` shortcut).
   * Added automatic Static-1 / Static-0 / Dynamic hazard detection (`src/core/timing.ts`) and upgraded `WaveformDrawer` with a proportional nanosecond timeline, zoom (`px/ns`), magnetic-snap `T1`/`T2` cursors with `Δt` readout, shaded glitch highlights, and Inspector Wire Pinning.
+* **M4 — Lab-Report PNG/SVG Export & IEC 60617 Symbols:**
+  * Added **IEC 60617** rectangular gate/FF symbol specs (`src/core/iec60617.ts`: `&`, `≥1`, `=1`, `1`, `▽`, `Σ`, `SR`, `D`, `JK`, `T`, output negation bubbles `○`, dynamic clock triangles `>`) with a live `IEC 60617` canvas toggle in `Std` mode.
+  * Built print-ready white-background **SVG & Hi-DPI PNG (2×/3×/4×) Exporter** (`src/core/exporter.ts` + `src/components/ExportModal.tsx`) supporting both *Simbolni načrt* (IEC 60617) and *Vezalni načrt* (74HC DIP wiring diagram with auto-drawn bottom `VDD (+5V)` / `GND (0V)` bus rails, obstacle-aware IC power drops, and optional `Logic 1`/`0` ties routed to rails).
+  * Added auto-generated **Parts List / BOM** (*Spisek uporabljenih elementov*, `src/core/bom.ts`) with deterministic reference designators (`IC1`, `G1`, `SW1`…), multi-gate 74HC utilization counts, embedded schematic table option, Markdown copy, and CSV export.
 
 ---
 
 ## Active Roadmap (FE Digitalne strukture Alignment)
-* **M4 — Lab-Report PNG/SVG Export & IEC 60617 Symbols:**
-  * Add **IEC 60617** rectangular gate/FF symbol rendering (`&`, `≥1`, `1`, `=1`, bubbles, `>` clock triangle).
-  * High-DPI print-ready **PNG & SVG Exporter** (white background, crisp black lines) supporting both *Simbolni načrt* (symbolic schematic) and *Vezalni načrt* (74HC DIP wiring diagram with optional auto-drawn `VDD`/`GND` bottom bus rails, plus optional `Logic 1`/`0` ties routed to rails).
-  * Auto-generated **Parts List / BOM** (*Spisek uporabljenih elementov*).
 * **M5 — Refactor, Desktop-Tool UI Overhaul & Tauri Packaging:**
   * Split monolithic `src/App.tsx` into focused UI components and hooks.
   * **UI/UX Visual Overhaul *(intentionally deferred until M5)*:** Transition from the current dark webapp/gradient style to a crisp, flat, utilitarian desktop EDA/CAD aesthetic (with Light & Dark themes).
@@ -97,6 +101,6 @@
 ## Dev Commands
 ```bash
 npm run dev      # Start local Vite dev server
-npm test         # Run Vitest unit tests (42 tests across 9 files)
+npm test         # Run Vitest unit tests (55 tests across 11 files)
 npm run build    # Type-check (tsc -b) and build production bundle
 ```

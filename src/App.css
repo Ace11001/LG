@@ -91,7 +91,8 @@ body,
 
 .doc-name-input {
   height: 26px;
-  width: 150px;
+  width: 136px;
+  min-width: 90px;
   padding: 0 8px;
   border-radius: 5px;
   border: 1px solid #1e293b;
@@ -166,13 +167,15 @@ body,
   align-items: center;
   gap: 5px;
   height: 30px;
-  padding: 0 9px;
+  padding: 0 8px;
   border: 1px solid transparent;
   border-radius: 6px;
   background: transparent;
   color: #cbd5e1;
   font-size: 12px;
   font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: background 0.12s, color 0.12s, border-color 0.12s;
 }
@@ -1772,4 +1775,176 @@ body,
   color: #38bdf8;
   flex-shrink: 0;
   margin-top: 2px;
+}
+
+/* Lab-Report SVG/PNG Export & BOM Modal */
+.export-modal-card {
+  width: min(1040px, 96vw);
+  height: min(760px, 90vh);
+}
+
+.export-modal-icon {
+  color: #60a5fa;
+  flex-shrink: 0;
+}
+
+.export-header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.export-layout {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.export-controls {
+  width: 276px;
+  flex-shrink: 0;
+  border-right: 1px solid #1e293b;
+  background: #0b1120;
+  padding: 14px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.export-section {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.export-style-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+
+.export-scale-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.export-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #cbd5e1;
+  cursor: pointer;
+  user-select: none;
+}
+
+.export-check input {
+  accent-color: #3b82f6;
+  cursor: pointer;
+}
+
+.export-check-indent {
+  padding-left: 18px;
+  color: #94a3b8;
+}
+
+.export-subtitle-field {
+  margin: 2px 0 4px 18px;
+}
+
+.export-dims {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  color: #64748b;
+  line-height: 1.5;
+}
+
+.export-actions-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid #1e293b;
+}
+
+.export-primary-btn {
+  background: #1d4ed8;
+  border-color: #2563eb;
+  color: #f8fafc;
+  font-weight: 600;
+}
+
+.export-primary-btn:hover {
+  background: #2563eb;
+}
+
+.export-preview-pane {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 20px;
+  background: #090e1a;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+}
+
+.export-preview-paper {
+  background: #ffffff;
+  border-radius: 6px;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.5);
+  padding: 8px;
+  max-width: 100%;
+}
+
+.export-preview-img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.bom-tab-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 16px 18px;
+  gap: 12px;
+  overflow: hidden;
+}
+
+.bom-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.bom-stats,
+.bom-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bom-actions .secondary-btn {
+  padding: 0 12px;
+}
+
+.bom-table-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: #0b1120;
+  border: 1px solid #1e293b;
+  border-radius: 8px;
+}
+
+.bom-table tbody tr {
+  cursor: default;
 }

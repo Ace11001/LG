@@ -24,8 +24,10 @@ export interface PinDef {
   /** Offset in grid units along the component edge, relative to component top-left */
   gridX: number;
   gridY: number;
-  /** Implicit internal power rail (automatically connected, no wire needed) */
-  implicit?: 'vcc' | 'gnd';
+  /** Physical DIP package pin number (1..14 or 1..16) for 74HC ICs */
+  pinNumber?: number;
+  /** Implicit internal power rail or unconnected DIP pin (no wire needed) */
+  implicit?: 'vcc' | 'gnd' | 'nc';
 }
 
 export type CircuitMode = 'standard' | '74hc';
@@ -76,6 +78,8 @@ export type ComponentType =
   | 'DEMUX4'
   | 'DECODER2'
   | 'SR_LATCH'
+  | 'GATED_SR_LATCH'
+  | 'D_LATCH'
   | 'D_FF'
   | 'JK_FF'
   | 'T_FF'
@@ -83,13 +87,20 @@ export type ComponentType =
   | 'HC02'
   | 'HC04'
   | 'HC08'
+  | 'HC10'
+  | 'HC20'
+  | 'HC27'
   | 'HC32'
   | 'HC86'
+  | 'HC73'
   | 'HC74'
   | 'HC138'
+  | 'HC139'
   | 'HC151'
+  | 'HC153'
   | 'HC161'
-  | 'HC283';
+  | 'HC283'
+  | 'HC390';
 
 export interface ComponentProps {
   label?: string;

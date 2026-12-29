@@ -609,6 +609,90 @@ export const COMPONENT_DEFS: Record<ComponentType, ComponentDefinition> = {
     },
   },
 
+  GATED_SR_LATCH: {
+    type: 'GATED_SR_LATCH',
+    name: 'Gated SR Latch',
+    shortName: 'GSR',
+    category: 'Sequential',
+    description: 'Level-sensitive SR latch (Zapah SR) enabled when C=1. S=R=1 drives Q=Q\'=1.',
+    defaultProps: { label: '' },
+    getSize: () => ({ widthUnits: 5, heightUnits: 6 }),
+    getPins: () => [
+      { id: 's', label: 'S', direction: 'input', side: 'left', gridX: 0, gridY: 1 },
+      { id: 'c', label: 'C', direction: 'input', side: 'left', gridX: 0, gridY: 3 },
+      { id: 'r', label: 'R', direction: 'input', side: 'left', gridX: 0, gridY: 5 },
+      { id: 'q', label: 'Q', direction: 'output', side: 'right', gridX: 5, gridY: 2 },
+      { id: 'qn', label: "Q'", direction: 'output', side: 'right', gridX: 5, gridY: 4 },
+    ],
+    evaluate: (inputs, _props, state) => {
+      const s = inputs.s ?? 'Z';
+      const c = inputs.c ?? 'Z';
+      const r = inputs.r ?? 'Z';
+      let q: LogicValue = (state.q as LogicValue | undefined) ?? 0;
+      let qn: LogicValue = (state.qn as LogicValue | undefined) ?? 1;
+
+      if (c === 0) {
+        // Hold latched state
+      } else if (c === 1) {
+        if (s === 0 && r === 0) {
+          // Hold
+        } else if (s === 0 && r === 1) {
+          q = 0;
+          qn = 1;
+        } else if (s === 1 && r === 0) {
+          q = 1;
+          qn = 0;
+        } else if (s === 1 && r === 1) {
+          // Authentic 4-NAND gated SR latch forbidden state: both outputs go HIGH
+          q = 1;
+          qn = 1;
+        } else {
+          q = 'X';
+          qn = 'X';
+        }
+      } else {
+        q = 'X';
+        qn = 'X';
+      }
+
+      state.q = q;
+      state.qn = qn;
+      return { q, qn };
+    },
+  },
+
+  D_LATCH: {
+    type: 'D_LATCH',
+    name: 'D Latch',
+    shortName: 'DLAT',
+    category: 'Sequential',
+    description: 'Level-sensitive D latch (Zapah D). Transparent when C=1; holds Q when C=0.',
+    defaultProps: { label: '' },
+    getSize: () => ({ widthUnits: 5, heightUnits: 4 }),
+    getPins: () => [
+      { id: 'd', label: 'D', direction: 'input', side: 'left', gridX: 0, gridY: 1 },
+      { id: 'c', label: 'C', direction: 'input', side: 'left', gridX: 0, gridY: 3 },
+      { id: 'q', label: 'Q', direction: 'output', side: 'right', gridX: 5, gridY: 1 },
+      { id: 'qn', label: "Q'", direction: 'output', side: 'right', gridX: 5, gridY: 3 },
+    ],
+    evaluate: (inputs, _props, state) => {
+      const d = inputs.d ?? 'Z';
+      const c = inputs.c ?? 'Z';
+      let q: LogicValue = (state.q as LogicValue | undefined) ?? 0;
+
+      if (c === 0) {
+        // Hold
+      } else if (c === 1) {
+        q = d === 0 || d === 1 ? d : 'X';
+      } else {
+        q = 'X';
+      }
+
+      state.q = q;
+      return { q, qn: logicNot(q) };
+    },
+  },
+
   D_FF: {
     type: 'D_FF',
     name: 'D Flip-Flop',

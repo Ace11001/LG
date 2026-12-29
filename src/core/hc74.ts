@@ -13,10 +13,11 @@ const DIP_WIDTH = 4; // Slim, realistic 74HC DIP proportion (80px wide)
 
 /** Helper to build an authentic counter-clockwise DIP pinout (left: 1..N/2 top->bot, right: N..N/2+1 top->bot) */
 function makeDipPins(
-  left: Array<{ id: string; label: string; direction: 'input' | 'output'; implicit?: 'vcc' | 'gnd' }>,
-  rightTopToBottom: Array<{ id: string; label: string; direction: 'input' | 'output'; implicit?: 'vcc' | 'gnd' }>,
+  left: Array<{ id: string; label: string; direction: 'input' | 'output'; implicit?: 'vcc' | 'gnd' | 'nc' }>,
+  rightTopToBottom: Array<{ id: string; label: string; direction: 'input' | 'output'; implicit?: 'vcc' | 'gnd' | 'nc' }>,
 ): PinDef[] {
   const pins: PinDef[] = [];
+  const totalPins = left.length + rightTopToBottom.length;
   left.forEach((p, idx) => {
     pins.push({
       id: p.id,
@@ -25,6 +26,7 @@ function makeDipPins(
       side: 'left',
       gridX: 0,
       gridY: idx + 1,
+      pinNumber: idx + 1,
       implicit: p.implicit,
     });
   });
@@ -36,10 +38,58 @@ function makeDipPins(
       side: 'right',
       gridX: DIP_WIDTH,
       gridY: idx + 1,
+      pinNumber: totalPins - idx,
       implicit: p.implicit,
     });
   });
   return pins;
+}
+
+/** Standard 74HC10 / 74HC27 DIP-14 triple 3-input gate pinout */
+function makeTriple3GateDip14(
+  type: 'HC10' | 'HC27',
+  shortName: string,
+  name: string,
+  description: string,
+  fn: (vals: LogicValue[]) => LogicValue,
+): ComponentDefinition {
+  const pins = makeDipPins(
+    [
+      { id: 'a1', label: '1A', direction: 'input' },
+      { id: 'b1', label: '1B', direction: 'input' },
+      { id: 'a2', label: '2A', direction: 'input' },
+      { id: 'b2', label: '2B', direction: 'input' },
+      { id: 'c2', label: '2C', direction: 'input' },
+      { id: 'y2', label: '2Y', direction: 'output' },
+      { id: 'gnd', label: 'GND', direction: 'input', implicit: 'gnd' },
+    ],
+    [
+      { id: 'vcc', label: 'VCC', direction: 'input', implicit: 'vcc' },
+      { id: 'c1', label: '1C', direction: 'input' },
+      { id: 'y1', label: '1Y', direction: 'output' },
+      { id: 'c3', label: '3C', direction: 'input' },
+      { id: 'b3', label: '3B', direction: 'input' },
+      { id: 'a3', label: '3A', direction: 'input' },
+      { id: 'y3', label: '3Y', direction: 'output' },
+    ],
+  );
+
+  return {
+    type,
+    name,
+    shortName,
+    category: '74HC Gates',
+    library: '74hc',
+    description,
+    defaultProps: { label: '' },
+    getSize: () => ({ widthUnits: DIP_WIDTH, heightUnits: 8 }),
+    getPins: () => pins,
+    evaluate: (inputs) => ({
+      y1: fn([inputs.a1 ?? 'Z', inputs.b1 ?? 'Z', inputs.c1 ?? 'Z']),
+      y2: fn([inputs.a2 ?? 'Z', inputs.b2 ?? 'Z', inputs.c2 ?? 'Z']),
+      y3: fn([inputs.a3 ?? 'Z', inputs.b3 ?? 'Z', inputs.c3 ?? 'Z']),
+    }),
+  };
 }
 
 /** Standard 74HC00 / 08 / 32 / 86 DIP-14 quad 2-input gate pinout */
@@ -121,20 +171,104 @@ function evalDff74(
   return { q, qn: logicNot(q) };
 }
 
-export const HC74_DEFS: Record<
+function evalJkff73(
+  j: LogicValue,
+  k: LogicValue,
+  cp: LogicValue,
+  rN: LogicValue,
+  prefix: string,
+  state: Record<string, unknown>,
+): { q: LogicValue; qn: LogicValue } {
+  const qKey = `${prefix}_q`;
+  const clkKey = `${prefix}_clk`;
+  let q: LogicValue = (state[qKey] as LogicValue | undefined) ?? 0;
+  const prevClk = state[clkKey] as LogicValue | undefined;
+
+  if (rN === 0) {
+    q = 0;
+  } else if (prevClk === 1 && cp === 0) {
+    // Negative-edge triggered (HIGH -> LOW)
+    if (j === 0 && k === 0) {
+      // Hold
+    } else if (j === 0 && k === 1) {
+      q = 0;
+    } else if (j === 1 && k === 0) {
+      q = 1;
+    } else if (j === 1 && k === 1) {
+      q = logicNot(q);
+    } else {
+      q = 'X';
+    }
+  }
+
+  state[qKey] = q;
+  state[clkKey] = cp;
+  return { q, qn: logicNot(q) };
+}
+
+function evalHalf390(
+  cka: LogicValue,
+  ckb: LogicValue,
+  clr: LogicValue,
+  prefix: string,
+  state: Record<string, unknown>,
+): { qa: LogicValue; qb: LogicValue; qc: LogicValue; qd: LogicValue } {
+  const div2Key = `${prefix}_d2`;
+  const div5Key = `${prefix}_d5`;
+  const prevAKey = `${prefix}_pa`;
+  const prevBKey = `${prefix}_pb`;
+
+  let d2 = (state[div2Key] as number | undefined) ?? 0;
+  let d5 = (state[div5Key] as number | undefined) ?? 0;
+  const prevA = state[prevAKey] as LogicValue | undefined;
+  const prevB = state[prevBKey] as LogicValue | undefined;
+
+  if (clr === 1) {
+    d2 = 0;
+    d5 = 0;
+  } else {
+    if (prevA === 1 && cka === 0) {
+      d2 ^= 1;
+    }
+    if (prevB === 1 && ckb === 0) {
+      d5 = (d5 + 1) % 5;
+    }
+  }
+
+  state[div2Key] = d2;
+  state[div5Key] = d5;
+  state[prevAKey] = cka;
+  state[prevBKey] = ckb;
+
+  return {
+    qa: (d2 & 1) as 0 | 1,
+    qb: (d5 & 1) as 0 | 1,
+    qc: ((d5 >> 1) & 1) as 0 | 1,
+    qd: ((d5 >> 2) & 1) as 0 | 1,
+  };
+}
+
+export type Hc74Type =
   | 'HC00'
   | 'HC02'
   | 'HC04'
   | 'HC08'
+  | 'HC10'
+  | 'HC20'
+  | 'HC27'
   | 'HC32'
   | 'HC86'
+  | 'HC73'
   | 'HC74'
   | 'HC138'
+  | 'HC139'
   | 'HC151'
+  | 'HC153'
   | 'HC161'
-  | 'HC283',
-  ComponentDefinition
-> = {
+  | 'HC283'
+  | 'HC390';
+
+export const HC74_DEFS: Record<Hc74Type, ComponentDefinition> = {
   HC00: makeQuadGateDip14(
     'HC00',
     '74HC00',
@@ -189,6 +323,65 @@ export const HC74_DEFS: Record<
     'DIP-14 Quad 2-input AND. VCC/GND auto-connected.',
     logicAnd,
   ),
+  HC10: makeTriple3GateDip14(
+    'HC10',
+    '74HC10',
+    '74HC10 Triple 3-NAND',
+    'DIP-14 Triple 3-input NAND. VCC/GND auto-connected.',
+    logicNand,
+  ),
+  HC20: {
+    type: 'HC20',
+    name: '74HC20 Dual 4-NAND',
+    shortName: '74HC20',
+    category: '74HC Gates',
+    library: '74hc',
+    description: 'DIP-14 Dual 4-input NAND (pins 3 & 11 NC). VCC/GND auto-connected.',
+    defaultProps: { label: '' },
+    getSize: () => ({ widthUnits: DIP_WIDTH, heightUnits: 8 }),
+    getPins: () =>
+      makeDipPins(
+        [
+          { id: 'a1', label: '1A', direction: 'input' },
+          { id: 'b1', label: '1B', direction: 'input' },
+          { id: 'nc1', label: 'NC', direction: 'input', implicit: 'nc' },
+          { id: 'c1', label: '1C', direction: 'input' },
+          { id: 'd1', label: '1D', direction: 'input' },
+          { id: 'y1', label: '1Y', direction: 'output' },
+          { id: 'gnd', label: 'GND', direction: 'input', implicit: 'gnd' },
+        ],
+        [
+          { id: 'vcc', label: 'VCC', direction: 'input', implicit: 'vcc' },
+          { id: 'd2', label: '2D', direction: 'input' },
+          { id: 'c2', label: '2C', direction: 'input' },
+          { id: 'nc2', label: 'NC', direction: 'input', implicit: 'nc' },
+          { id: 'b2', label: '2B', direction: 'input' },
+          { id: 'a2', label: '2A', direction: 'input' },
+          { id: 'y2', label: '2Y', direction: 'output' },
+        ],
+      ),
+    evaluate: (inputs) => ({
+      y1: logicNand([
+        inputs.a1 ?? 'Z',
+        inputs.b1 ?? 'Z',
+        inputs.c1 ?? 'Z',
+        inputs.d1 ?? 'Z',
+      ]),
+      y2: logicNand([
+        inputs.a2 ?? 'Z',
+        inputs.b2 ?? 'Z',
+        inputs.c2 ?? 'Z',
+        inputs.d2 ?? 'Z',
+      ]),
+    }),
+  },
+  HC27: makeTriple3GateDip14(
+    'HC27',
+    '74HC27',
+    '74HC27 Triple 3-NOR',
+    'DIP-14 Triple 3-input NOR. VCC/GND auto-connected.',
+    logicNor,
+  ),
   HC32: makeQuadGateDip14(
     'HC32',
     '74HC32',
@@ -242,6 +435,58 @@ export const HC74_DEFS: Record<
       y5: logicNot(inputs.a5 ?? 'Z'),
       y6: logicNot(inputs.a6 ?? 'Z'),
     }),
+  },
+
+  // 74HC73 has non-standard power pins: VCC = pin 4, GND = pin 11!
+  HC73: {
+    type: 'HC73',
+    name: '74HC73 Dual JK-FF',
+    shortName: '74HC73',
+    category: '74HC Sequential',
+    library: '74hc',
+    description: 'DIP-14 Dual negative-edge JK flip-flop with active-low ~R. Note: VCC=pin 4, GND=pin 11.',
+    defaultProps: { label: '' },
+    getSize: () => ({ widthUnits: DIP_WIDTH, heightUnits: 8 }),
+    getPins: () =>
+      makeDipPins(
+        [
+          { id: 'cp1', label: '1~CP', direction: 'input' },
+          { id: 'r1', label: '1~R', direction: 'input' },
+          { id: 'k1', label: '1K', direction: 'input' },
+          { id: 'vcc', label: 'VCC', direction: 'input', implicit: 'vcc' },
+          { id: 'cp2', label: '2~CP', direction: 'input' },
+          { id: 'r2', label: '2~R', direction: 'input' },
+          { id: 'j2', label: '2J', direction: 'input' },
+        ],
+        [
+          { id: 'j1', label: '1J', direction: 'input' },
+          { id: 'qn1', label: '1~Q', direction: 'output' },
+          { id: 'q1', label: '1Q', direction: 'output' },
+          { id: 'gnd', label: 'GND', direction: 'input', implicit: 'gnd' },
+          { id: 'k2', label: '2K', direction: 'input' },
+          { id: 'q2', label: '2Q', direction: 'output' },
+          { id: 'qn2', label: '2~Q', direction: 'output' },
+        ],
+      ),
+    evaluate: (inputs, _props, state) => {
+      const f1 = evalJkff73(
+        inputs.j1 ?? 'Z',
+        inputs.k1 ?? 'Z',
+        inputs.cp1 ?? 'Z',
+        inputs.r1 ?? 1,
+        'f1',
+        state,
+      );
+      const f2 = evalJkff73(
+        inputs.j2 ?? 'Z',
+        inputs.k2 ?? 'Z',
+        inputs.cp2 ?? 'Z',
+        inputs.r2 ?? 1,
+        'f2',
+        state,
+      );
+      return { q1: f1.q, qn1: f1.qn, q2: f2.q, qn2: f2.qn };
+    },
   },
 
   HC74: {
@@ -363,6 +608,66 @@ export const HC74_DEFS: Record<
     },
   },
 
+  HC390: {
+    type: 'HC390',
+    name: '74HC390 Dual Dec Cnt',
+    shortName: '74HC390',
+    category: '74HC Sequential',
+    library: '74hc',
+    description: 'DIP-16 Dual 4-bit decade counter (÷2 on CKA, ÷5 on CKB, falling-edge, active-HIGH CLR). Wire QA→CKB for BCD 0–9.',
+    defaultProps: { label: '' },
+    getSize: () => ({ widthUnits: DIP_WIDTH, heightUnits: 9 }),
+    getPins: () =>
+      makeDipPins(
+        [
+          { id: 'cka1', label: '1CKA', direction: 'input' },
+          { id: 'clr1', label: '1CLR', direction: 'input' },
+          { id: 'qa1', label: '1QA', direction: 'output' },
+          { id: 'ckb1', label: '1CKB', direction: 'input' },
+          { id: 'qb1', label: '1QB', direction: 'output' },
+          { id: 'qc1', label: '1QC', direction: 'output' },
+          { id: 'qd1', label: '1QD', direction: 'output' },
+          { id: 'gnd', label: 'GND', direction: 'input', implicit: 'gnd' },
+        ],
+        [
+          { id: 'vcc', label: 'VCC', direction: 'input', implicit: 'vcc' },
+          { id: 'cka2', label: '2CKA', direction: 'input' },
+          { id: 'clr2', label: '2CLR', direction: 'input' },
+          { id: 'qa2', label: '2QA', direction: 'output' },
+          { id: 'ckb2', label: '2CKB', direction: 'input' },
+          { id: 'qb2', label: '2QB', direction: 'output' },
+          { id: 'qc2', label: '2QC', direction: 'output' },
+          { id: 'qd2', label: '2QD', direction: 'output' },
+        ],
+      ),
+    evaluate: (inputs, _props, state) => {
+      const c1 = evalHalf390(
+        inputs.cka1 ?? 'Z',
+        inputs.ckb1 ?? 'Z',
+        inputs.clr1 ?? 0,
+        'c1',
+        state,
+      );
+      const c2 = evalHalf390(
+        inputs.cka2 ?? 'Z',
+        inputs.ckb2 ?? 'Z',
+        inputs.clr2 ?? 0,
+        'c2',
+        state,
+      );
+      return {
+        qa1: c1.qa,
+        qb1: c1.qb,
+        qc1: c1.qc,
+        qd1: c1.qd,
+        qa2: c2.qa,
+        qb2: c2.qb,
+        qc2: c2.qc,
+        qd2: c2.qd,
+      };
+    },
+  },
+
   HC138: {
     type: 'HC138',
     name: '74HC138 3:8 Dec',
@@ -414,6 +719,71 @@ export const HC74_DEFS: Record<
     },
   },
 
+  HC139: {
+    type: 'HC139',
+    name: '74HC139 Dual 2:4 Dec',
+    shortName: '74HC139',
+    category: '74HC MSI',
+    library: '74hc',
+    description: 'DIP-16 Dual 2-to-4 active-low decoder/demux (active-low ~E). VCC/GND auto-connected.',
+    defaultProps: { label: '' },
+    getSize: () => ({ widthUnits: DIP_WIDTH, heightUnits: 9 }),
+    getPins: () =>
+      makeDipPins(
+        [
+          { id: 'e1', label: '1~E', direction: 'input' },
+          { id: 'a1_0', label: '1A0', direction: 'input' },
+          { id: 'a1_1', label: '1A1', direction: 'input' },
+          { id: 'y1_0', label: '1~Y0', direction: 'output' },
+          { id: 'y1_1', label: '1~Y1', direction: 'output' },
+          { id: 'y1_2', label: '1~Y2', direction: 'output' },
+          { id: 'y1_3', label: '1~Y3', direction: 'output' },
+          { id: 'gnd', label: 'GND', direction: 'input', implicit: 'gnd' },
+        ],
+        [
+          { id: 'vcc', label: 'VCC', direction: 'input', implicit: 'vcc' },
+          { id: 'e2', label: '2~E', direction: 'input' },
+          { id: 'a2_0', label: '2A0', direction: 'input' },
+          { id: 'a2_1', label: '2A1', direction: 'input' },
+          { id: 'y2_0', label: '2~Y0', direction: 'output' },
+          { id: 'y2_1', label: '2~Y1', direction: 'output' },
+          { id: 'y2_2', label: '2~Y2', direction: 'output' },
+          { id: 'y2_3', label: '2~Y3', direction: 'output' },
+        ],
+      ),
+    evaluate: (inputs) => {
+      const evalHalf = (
+        e: LogicValue,
+        a0: LogicValue,
+        a1: LogicValue,
+      ): [LogicValue, LogicValue, LogicValue, LogicValue] => {
+        if (e === 1) return [1, 1, 1, 1];
+        if (e !== 0) return ['X', 'X', 'X', 'X'];
+        if ((a0 !== 0 && a0 !== 1) || (a1 !== 0 && a1 !== 1)) {
+          return ['X', 'X', 'X', 'X'];
+        }
+        const idx = (a1 << 1) | a0;
+        return [
+          idx === 0 ? 0 : 1,
+          idx === 1 ? 0 : 1,
+          idx === 2 ? 0 : 1,
+          idx === 3 ? 0 : 1,
+        ];
+      };
+      const [y1_0, y1_1, y1_2, y1_3] = evalHalf(
+        inputs.e1 ?? 'Z',
+        inputs.a1_0 ?? 'Z',
+        inputs.a1_1 ?? 'Z',
+      );
+      const [y2_0, y2_1, y2_2, y2_3] = evalHalf(
+        inputs.e2 ?? 'Z',
+        inputs.a2_0 ?? 'Z',
+        inputs.a2_1 ?? 'Z',
+      );
+      return { y1_0, y1_1, y1_2, y1_3, y2_0, y2_1, y2_2, y2_3 };
+    },
+  },
+
   HC151: {
     type: 'HC151',
     name: '74HC151 8:1 Mux',
@@ -458,6 +828,55 @@ export const HC74_DEFS: Record<
       const idx = (s2 << 2) | (s1 << 1) | s0;
       const y = inputs[`i${idx}`] ?? 'Z';
       return { y, yn: logicNot(y) };
+    },
+  },
+
+  HC153: {
+    type: 'HC153',
+    name: '74HC153 Dual 4:1 Mux',
+    shortName: '74HC153',
+    category: '74HC MSI',
+    library: '74hc',
+    description: 'DIP-16 Dual 4-to-1 mux with shared select S0/S1 and active-low ~E. VCC/GND auto-connected.',
+    defaultProps: { label: '' },
+    getSize: () => ({ widthUnits: DIP_WIDTH, heightUnits: 9 }),
+    getPins: () =>
+      makeDipPins(
+        [
+          { id: 'e1', label: '1~E', direction: 'input' },
+          { id: 's1', label: 'S1', direction: 'input' },
+          { id: 'i1_3', label: '1I3', direction: 'input' },
+          { id: 'i1_2', label: '1I2', direction: 'input' },
+          { id: 'i1_1', label: '1I1', direction: 'input' },
+          { id: 'i1_0', label: '1I0', direction: 'input' },
+          { id: 'y1', label: '1Y', direction: 'output' },
+          { id: 'gnd', label: 'GND', direction: 'input', implicit: 'gnd' },
+        ],
+        [
+          { id: 'vcc', label: 'VCC', direction: 'input', implicit: 'vcc' },
+          { id: 'e2', label: '2~E', direction: 'input' },
+          { id: 's0', label: 'S0', direction: 'input' },
+          { id: 'i2_3', label: '2I3', direction: 'input' },
+          { id: 'i2_2', label: '2I2', direction: 'input' },
+          { id: 'i2_1', label: '2I1', direction: 'input' },
+          { id: 'i2_0', label: '2I0', direction: 'input' },
+          { id: 'y2', label: '2Y', direction: 'output' },
+        ],
+      ),
+    evaluate: (inputs) => {
+      const s0 = inputs.s0 ?? 'Z';
+      const s1 = inputs.s1 ?? 'Z';
+      const evalHalf = (e: LogicValue, prefix: '1' | '2'): LogicValue => {
+        if (e === 1) return 0;
+        if (e !== 0) return 'X';
+        if ((s0 !== 0 && s0 !== 1) || (s1 !== 0 && s1 !== 1)) return 'X';
+        const idx = (s1 << 1) | s0;
+        return inputs[`i${prefix}_${idx}`] ?? 'Z';
+      };
+      return {
+        y1: evalHalf(inputs.e1 ?? 'Z', '1'),
+        y2: evalHalf(inputs.e2 ?? 'Z', '2'),
+      };
     },
   },
 

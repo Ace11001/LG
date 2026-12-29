@@ -21,7 +21,9 @@
 | `src/core/types.ts` | Core types (`LogicValue`, `CircuitMode`, `ComponentInstance`, `Wire`, `SubcircuitDef`, `CircuitDocument`, `PinDef.implicit`). |
 | `src/core/logic.ts` | Pure 4-state boolean logic and multi-driver net resolution. |
 | `src/core/components.ts` | Declarative registry for shared I/O (including `DIP_SW_4`/`8`, `SEVEN_SEG_2`/`4`, `SUB_IN`/`SUB_OUT`) and standard logic blocks. |
-| `src/core/hc74.ts` | Authentic DIP-14/DIP-16 `74HC` chip definitions (currently `00`, `02`, `04`, `08`, `32`, `86`, `74`, `138`, `151`, `161`, `283`). |
+| `src/core/hc74.ts` | Authentic DIP-14/DIP-16 `74HC` chip definitions (all 15 FE lab chips: `00`, `02`, `04`, `08`, `10`, `20`, `27`, `32`, `86`, `73`, `74`, `139`, `151`, `153`, `390` + 3 extras: `138`, `161`, `283`) with physical `pinNumber` metadata. |
+| `src/core/hc74Info.ts` | Datasheet metadata for all 18 `74HC` chips (summaries, breadboard warnings, pin descriptions, function tables, wiring tips). |
+| `src/components/Hc74InfoModal.tsx` | Interactive 74HC Datasheet & Pinout Reference modal with hover-synced SVG DIP diagram, pin table, warnings, and one-click placement. |
 | `src/core/subcircuits.ts` | Boundary-pin layout, cycle detection (`wouldCreateCycle`), transitive closure bundling, usage cleanup, and `localStorage` IC library. |
 | `src/core/document.ts` | JSON document schema validation (`validateCircuitDocument`), parent wire resync when subcircuit pins change (`syncSubcircuitInstanceWires`), and workspace autosave (`dlls_workspace_v1`). |
 | `src/core/engine.ts` | Headless event-driven delta-cycle simulator with union-find nets, contention detection, oscillation guard (`MAX_DELTA_CYCLES = 256`), implicit `VCC`/`GND` rails, isolated nested `childEngines`, and hierarchical clock collection/toggling. |
@@ -49,15 +51,15 @@
   * Fixed subcircuit `handleStep` live-instance view, clocks inside nested/standalone subcircuits, active-scope Waveforms (now also tracking `BUTTON`, `DIP_SW_4`/`8`, `SUB_IN`, `SUB_OUT`) & status-bar counts, and live-view Truth Table row guard.
   * Automatic orthogonal parent-wire resync when subcircuit boundary pins change, plus orthogonal wire preservation on component drag/rotate.
   * Added workspace autosave (`localStorage`), strict JSON import validation with user-facing notices, and editable subcircuit `shortName` & `description`.
+* **M2 — Complete FE 74HC Kit & Info Sheets:**
+  * Added all 7 remaining FE handbook ICs: `74HC10` (Triple 3-in NAND), `74HC20` (Dual 4-in NAND with `NC` pins 3 & 11), `74HC27` (Triple 3-in NOR), `74HC73` (Dual negative-edge JK-FF with non-standard `VCC=4 / GND=11`), `74HC139` (Dual 2:4 active-low Decoder), `74HC153` (Dual 4:1 Mux), and `74HC390` (Dual Decade Counter `DIV2`+`DIV5`).
+  * Rendered physical DIP pin numbers (`1..14`/`1..16`) beside pins on canvas, in tooltips, and in the Inspector; added muted `NC` pin pad styling.
+  * Added Gated `SR_LATCH` (`GATED_SR_LATCH`) and `D_LATCH` to `Std` mode matching *Pregled spominskih celic*.
+  * Built interactive **74HC Datasheet & Pinout Reference** modal (`Hc74InfoModal`) accessible from the toolbar (`74HC Guide`), palette tile info icons, and Inspector.
 
 ---
 
 ## Active Roadmap (FE Digitalne strukture Alignment)
-* **M2 — Complete FE 74HC Kit & Info Sheets:**
-  * Add remaining 7 chips from the FE lab handbook: `74HC10` (Triple 3-in NAND), `74HC20` (Dual 4-in NAND), `74HC27` (Triple 3-in NOR), `74HC73` (Dual negative-edge JK-FF with non-standard **`VCC=4 / GND=11`**), `74HC139` (Dual 2:4 Decoder), `74HC153` (Dual 4:1 Mux), `74HC390` (Dual Decade Counter `DIV2`+`DIV5`).
-  * Render visible DIP pin numbers (`1..14` / `1..16`) on 74HC chips.
-  * Add Gated `SR_LATCH` and `D_LATCH` (with enable `C`) to `Std` mode.
-  * Build inline **74HC Info / Datasheet Modal** (DIP pinout diagram, pin descriptions, active-low & non-standard power warnings, functional symbol, and truth/function table).
 * **M3 — Timing Simulation, Static Hazards & Race Conditions (Labs 3 & 5):**
   * Cache `NetGraph` in `SimulationEngine` by topology for fast multi-event simulation.
   * Optional **Propagation Delay Mode**: discrete-event nanosecond queue, configurable per-gate $\Delta t$, plus optional slight CMOS delay spread/jitter to realistically reproduce Lab 5b gated SR-latch `11 → 00` race conditions.
@@ -69,6 +71,7 @@
 * **M5 — Refactor, Desktop-Tool UI Overhaul & Tauri Packaging:**
   * Split monolithic `src/App.tsx` into focused UI components and hooks.
   * **UI/UX Visual Overhaul *(intentionally deferred until M5)*:** Transition from the current dark webapp/gradient style to a crisp, flat, utilitarian desktop EDA/CAD aesthetic (with Light & Dark themes).
+  * **Built-in 74HC Demo Circuits *(M5 / later)*:** Optional loadable starter templates demonstrating key 74HC chips & lab patterns (e.g., `74HC390` BCD counter, `74HC139` 3:8 decoder, `74HC00` gated SR latch, static-hazard demo).
   * Package cross-platform **Tauri** desktop builds (Windows/Linux/macOS) alongside a zero-install web/PWA release.
 
 ---
@@ -82,6 +85,6 @@
 ## Dev Commands
 ```bash
 npm run dev      # Start local Vite dev server
-npm test         # Run Vitest unit tests (37 tests across 9 files)
+npm test         # Run Vitest unit tests (42 tests across 9 files)
 npm run build    # Type-check (tsc -b) and build production bundle
 ```

@@ -30,6 +30,8 @@ import {
   Boxes,
   Bookmark,
   Pencil,
+  BookOpen,
+  Info,
 } from 'lucide-react';
 import type {
   CircuitDocument,
@@ -81,6 +83,8 @@ import { autoRouteAroundComponents } from './core/autoRoute';
 import { CircuitCanvas } from './components/CircuitCanvas';
 import { TruthTableModal } from './components/TruthTableModal';
 import { WaveformDrawer, type WaveformChannel } from './components/WaveformDrawer';
+import { Hc74InfoModal } from './components/Hc74InfoModal';
+import type { Hc74Type } from './core/hc74';
 import type { Camera } from './canvas/renderer';
 
 const STANDARD_CATEGORIES: ComponentCategory[] = [
@@ -199,6 +203,7 @@ export function App() {
   const [search, setSearch] = useState('');
   const [showWaveforms, setShowWaveforms] = useState(false);
   const [truthTableResult, setTruthTableResult] = useState<TruthTableResult | null>(null);
+  const [hcInfoType, setHcInfoType] = useState<Hc74Type | null>(null);
   const [waveformHistory, setWaveformHistory] = useState<Record<string, Array<0 | 1 | 'X' | 'Z'>>>({});
   const [openCategories, setOpenCategories] = useState<Set<ComponentCategory>>(
     () =>
@@ -1237,6 +1242,16 @@ export function App() {
           </div>
 
           <div className="toolbar-group toolbar-group-end">
+            {mode === '74hc' && (
+              <button
+                className="tb-btn"
+                onClick={() => setHcInfoType('HC00')}
+                title="Open 74HC Datasheet & Pinout Reference"
+              >
+                <BookOpen size={15} />
+                <span>74HC Guide</span>
+              </button>
+            )}
             <button
               className="tb-btn"
               onClick={handleOpenTruthTable}
@@ -1532,19 +1547,33 @@ export function App() {
                   {isOpen && (
                     <div className="palette-grid">
                       {items.map((def) => (
-                        <button
-                          key={def.type}
-                          className="palette-item"
-                          draggable
-                          onDragStart={(e) => {
-                            e.dataTransfer.setData('application/logicgrid-component', def.type);
-                          }}
-                          onClick={() => handleAddComponent(def.type)}
-                          title={`${def.description} (click or drag)`}
-                        >
-                          <span className="palette-chip">{def.shortName}</span>
-                          <span className="palette-name">{def.name}</span>
-                        </button>
+                        <div key={def.type} className="palette-item-wrap">
+                          <button
+                            className="palette-item"
+                            draggable
+                            onDragStart={(e) => {
+                              e.dataTransfer.setData('application/logicgrid-component', def.type);
+                            }}
+                            onClick={() => handleAddComponent(def.type)}
+                            title={`${def.description} (click or drag)`}
+                          >
+                            <span className="palette-chip">{def.shortName}</span>
+                            <span className="palette-name">{def.name}</span>
+                          </button>
+                          {def.library === '74hc' && (
+                            <button
+                              className="palette-info-btn"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setHcInfoType(def.type as Hc74Type);
+                              }}
+                              title={`View ${def.shortName} pinout & datasheet`}
+                              aria-label={`View ${def.shortName} datasheet`}
+                            >
+                              <Info size={12} />
+                            </button>
+                          )}
+                        </div>
                       ))}
                     </div>
                   )}
@@ -1788,6 +1817,18 @@ export function App() {
                 );
               })()}
 
+              {COMPONENT_DEFS[selectedComp.type].library === '74hc' && (
+                <button
+                  className="secondary-btn"
+                  onClick={() => setHcInfoType(selectedComp.type as Hc74Type)}
+                >
+                  <span className="btn-inline">
+                    <BookOpen size={13} />
+                    Pinout &amp; Datasheet
+                  </span>
+                </button>
+              )}
+
               <div className="prop-field">
                 <label>Label</label>
                 <input
@@ -1937,13 +1978,23 @@ export function App() {
                 <div className="palette-heading">Live Pin States</div>
                 {getComponentPins(selectedComp, doc.subcircuits).map((pin) => {
                   const val = snapshot.pinValues[pinKey(selectedComp.id, pin.id)] ?? 'Z';
+                  const isNc = pin.implicit === 'nc';
                   return (
                     <div key={pin.id} className="pin-row">
                       <span className="pin-name">
-                        {pin.label} <small>({pin.direction})</small>
+                        {pin.pinNumber !== undefined && (
+                          <span className="pin-num-badge">#{pin.pinNumber}</span>
+                        )}
+                        {pin.label}{' '}
+                        <small>
+                          ({pin.implicit === 'nc' ? 'nc' : pin.implicit ? 'power' : pin.direction})
+                        </small>
                       </span>
-                      <span className="pin-badge" style={{ color: LOGIC_COLORS[val] }}>
-                        {String(val)}
+                      <span
+                        className="pin-badge"
+                        style={{ color: isNc ? '#64748b' : LOGIC_COLORS[val] }}
+                      >
+                        {isNc ? 'NC' : String(val)}
                       </span>
                     </div>
                   );
@@ -2129,6 +2180,14 @@ export function App() {
           result={truthTableResult}
           onClose={() => setTruthTableResult(null)}
           onApplyRow={handleApplyTruthTableRow}
+        />
+      )}
+
+      {hcInfoType && (
+        <Hc74InfoModal
+          initialType={hcInfoType}
+          onClose={() => setHcInfoType(null)}
+          onPlaceChip={mode === '74hc' ? (type) => handleAddComponent(type) : undefined}
         />
       )}
     </div>

@@ -184,8 +184,11 @@ export function renderCircuit(
     const pin = comp && getComponentPins(comp, doc.subcircuits).find((p) => p.id === overlay.hover.pinId);
     if (comp && pin) {
       const val = snapshot.pinValues[pinKey(comp.id, pin.id)] ?? 'Z';
-      const role = pin.implicit ? 'auto-powered' : pin.direction;
-      const text = `${pin.label} (${role}): ${String(val)}`;
+      const pinPrefix = pin.pinNumber !== undefined ? `Pin ${pin.pinNumber} · ` : '';
+      const text =
+        pin.implicit === 'nc'
+          ? `${pinPrefix}${pin.label} (not connected)`
+          : `${pinPrefix}${pin.label} (${pin.implicit ? 'auto-powered' : pin.direction}): ${String(val)}`;
       ctx.save();
       const inv = 1 / camera.zoom;
       ctx.translate(overlay.hover.point.x, overlay.hover.point.y - 16 * inv);
@@ -197,7 +200,7 @@ export function renderCircuit(
       roundRectPath(ctx, -pw / 2, -ph / 2, pw, ph, 5);
       ctx.fillStyle = 'rgba(15, 23, 42, 0.94)';
       ctx.fill();
-      ctx.strokeStyle = LOGIC_COLORS[val];
+      ctx.strokeStyle = pin.implicit === 'nc' ? '#475569' : LOGIC_COLORS[val];
       ctx.lineWidth = 1.25;
       ctx.stroke();
       ctx.fillStyle = '#f1f5f9';
@@ -727,7 +730,9 @@ function drawComponent(
         ? '#4ade80'
         : pin.implicit === 'gnd'
           ? '#64748b'
-          : '#94a3b8';
+          : pin.implicit === 'nc'
+            ? '#475569'
+            : '#94a3b8';
     const lx = pin.gridX * GRID_SIZE - width / 2;
     const ly = pin.gridY * GRID_SIZE - height / 2;
     if (
@@ -809,7 +814,7 @@ function drawPin(
 
   // Short stub line from pin edge slightly inward
   ctx.save();
-  ctx.strokeStyle = LOGIC_COLORS[val];
+  ctx.strokeStyle = pin.implicit === 'nc' ? '#334155' : LOGIC_COLORS[val];
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.moveTo(pos.x, pos.y);
@@ -820,8 +825,16 @@ function drawPin(
   else ctx.lineTo(pos.x, pos.y - stub);
   ctx.stroke();
 
-  // Pin circle (implicit VCC/GND pins show as compact auto-connected rail pads)
-  if (pin.implicit) {
+  // Pin circle (implicit VCC/GND/NC pins show as compact rail/NC pads)
+  if (pin.implicit === 'nc') {
+    ctx.beginPath();
+    ctx.rect(pos.x - 3, pos.y - 3, 6, 6);
+    ctx.fillStyle = '#0b1120';
+    ctx.fill();
+    ctx.strokeStyle = isHovered ? '#94a3b8' : '#475569';
+    ctx.lineWidth = isHovered ? 1.8 : 1.1;
+    ctx.stroke();
+  } else if (pin.implicit) {
     ctx.beginPath();
     ctx.rect(pos.x - 3.5, pos.y - 3.5, 7, 7);
     ctx.fillStyle = pin.implicit === 'vcc' ? '#166534' : '#1e293b';
@@ -837,6 +850,26 @@ function drawPin(
     ctx.strokeStyle = isHovered ? '#3b82f6' : '#0b1120';
     ctx.lineWidth = isHovered ? 2 : 1.5;
     ctx.stroke();
+  }
+
+  // Physical DIP pin number drawn subtly outside the pin edge
+  if (pin.pinNumber !== undefined) {
+    ctx.font = '600 7.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillStyle = isHovered ? '#e2e8f0' : '#64748b';
+    ctx.textBaseline = 'middle';
+    if (side === 'left') {
+      ctx.textAlign = 'right';
+      ctx.fillText(String(pin.pinNumber), pos.x - 7, pos.y - 6);
+    } else if (side === 'right') {
+      ctx.textAlign = 'left';
+      ctx.fillText(String(pin.pinNumber), pos.x + 7, pos.y - 6);
+    } else if (side === 'top') {
+      ctx.textAlign = 'left';
+      ctx.fillText(String(pin.pinNumber), pos.x + 6, pos.y - 7);
+    } else {
+      ctx.textAlign = 'left';
+      ctx.fillText(String(pin.pinNumber), pos.x + 6, pos.y + 8);
+    }
   }
   ctx.restore();
 }

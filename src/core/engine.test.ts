@@ -239,4 +239,29 @@ describe('4-state SimulationEngine', () => {
     expect(tff.evaluate({ t: 0, clk: 0, rst: 0 }, {}, tState)).toEqual({ q: 1, qn: 0 });
     expect(tff.evaluate({ t: 0, clk: 1, rst: 0 }, {}, tState)).toEqual({ q: 1, qn: 0 }); // hold when T=0
   });
+
+  it('evaluates Gated SR Latch and D Latch (level-sensitive enable C)', () => {
+    const gsr = COMPONENT_DEFS.GATED_SR_LATCH;
+    const gsrState: Record<string, unknown> = {};
+    // Disabled (C=0) ignores S/R
+    expect(gsr.evaluate({ s: 1, c: 0, r: 0 }, {}, gsrState)).toEqual({ q: 0, qn: 1 });
+    // Enabled Set
+    expect(gsr.evaluate({ s: 1, c: 1, r: 0 }, {}, gsrState)).toEqual({ q: 1, qn: 0 });
+    // Disabled holds Q=1 even if R=1
+    expect(gsr.evaluate({ s: 0, c: 0, r: 1 }, {}, gsrState)).toEqual({ q: 1, qn: 0 });
+    // Enabled Reset
+    expect(gsr.evaluate({ s: 0, c: 1, r: 1 }, {}, gsrState)).toEqual({ q: 0, qn: 1 });
+    // Forbidden state (S=R=1, C=1) drives Q=Q'=1 (matching 4-NAND Zapah SR)
+    expect(gsr.evaluate({ s: 1, c: 1, r: 1 }, {}, gsrState)).toEqual({ q: 1, qn: 1 });
+
+    const dl = COMPONENT_DEFS.D_LATCH;
+    const dlState: Record<string, unknown> = {};
+    // Disabled holds initial 0
+    expect(dl.evaluate({ d: 1, c: 0 }, {}, dlState)).toEqual({ q: 0, qn: 1 });
+    // Transparent while C=1
+    expect(dl.evaluate({ d: 1, c: 1 }, {}, dlState)).toEqual({ q: 1, qn: 0 });
+    // Latched when C drops to 0
+    expect(dl.evaluate({ d: 0, c: 0 }, {}, dlState)).toEqual({ q: 1, qn: 0 });
+    expect(dl.evaluate({ d: 0, c: 1 }, {}, dlState)).toEqual({ q: 0, qn: 1 });
+  });
 });

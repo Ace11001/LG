@@ -1,15 +1,16 @@
 # DLLS — Digital Logic Lab Simulator (Project Notes & Context)
 
 ## Overview
-**DLLS (Digital Logic Lab Simulator)** is a web-based 4-state digital logic simulation suite built with **React + TypeScript + Vite + HTML5 Canvas 2D** and unit-tested with **Vitest**.
+**DLLS (Digital Logic Lab Simulator)** is a web-based 4-state digital logic simulation suite built with **React + TypeScript + Vite + HTML5 Canvas 2D** and unit-tested with **Vitest**. Its primary roadmap is tailored to university digital logic lab courses (specifically **Univerza v Ljubljani, FE — Digitalne strukture**) so students can design, simulate, debug hazards/races, and export lab-report schematics.
 
 ### Locked-In Design Decisions
 * **4-state logic engine:** `0` (LOW), `1` (HIGH), `X` (unknown / contention / oscillation), `Z` (high-impedance / floating).
-* **Blank canvas on startup:** Starts empty at `(0, 0)`, `100%` zoom. The starter demo stays accessible via **Load Starter Demo** in the left panel (`Std` mode).
-* **Strict mode separation (`Std` vs `74HC`):** Standard active-high logic blocks and real-world `74HC` DIP chips cannot be mixed on the same canvas. Shared I/O (`0`, `1`, Switch, Button, Clock, LED, Probe, 7-Segment) works in both modes. `mode` is saved in exported JSON and auto-switched on import.
-* **74HC DIP packages:** Slim authentic DIP-14 (`4×8`) and DIP-16 (`4×9`) rectangles with counter-clockwise datasheet pinouts, top semicircle notch, and **implicit auto-powered `VCC`/`GND` pins** (no power wires needed).
+* **Blank canvas on startup (with workspace autosave):** Starts empty at `(0, 0)`, `100%` zoom if no autosaved session exists in `localStorage` (`dlls_workspace_v1`). The starter demo stays accessible via **Load Starter Demo** in the left panel (`Std` mode).
+* **Strict mode separation (`Std` vs `74HC`):** Standard active-high logic blocks and real-world `74HC` DIP chips cannot be mixed on the same canvas (subcircuits are also scoped per mode). Shared I/O (`0`, `1`, Switch, Button, 4/8-bit DIP Switch, Clock, LED, Probe, 1/2/4-digit 7-Segment) works in both modes. `mode` is saved in exported JSON and auto-switched on import.
+* **74HC DIP packages:** Slim authentic DIP-14 (`4×8`) and DIP-16 (`4×9`) rectangles with counter-clockwise datasheet pinouts, top semicircle notch, and **implicit auto-powered `VCC`/`GND` pins** (no power wires needed on canvas; optional `VDD`/`GND` bus rails planned for M4 wiring-diagram export).
 * **Real hardware pin rules:** Unused inputs float (`Z`) rather than defaulting to `0` (e.g., tie unused `B2`/`B3` pins on the 7-Segment Display to `0`).
-* **Neat orthogonal wiring:** Grid-snapped (toggleable) Manhattan polylines, exit-direction awareness, manual waypoints, collinear segment collapse, perpendicular segment dragging, T-junction dots, and obstacle-aware A\* auto-routing.
+* **Neat orthogonal wiring:** Grid-snapped (toggleable) Manhattan polylines, exit-direction awareness, manual waypoints, collinear segment collapse, perpendicular segment dragging, T-junction dots, obstacle-aware A\* auto-routing, and strict orthogonality preserved when moving/rotating components or editing subcircuit boundary pins.
+* **Reusable custom subcircuits:** `SUB_IN` / `SUB_OUT` boundary pins with stable IDs across renames, isolated `childEngines` per instance (separate flip-flop & clock state), cycle detection, breadcrumb navigation (`Main › IC`), live-instance vs. standalone testing, self-contained JSON closure export, and global browser IC library (`dlls_subcircuit_library_v1`).
 
 ---
 
@@ -17,20 +18,23 @@
 
 | File | Responsibility |
 | :--- | :--- |
-| `src/core/types.ts` | Core types (`LogicValue`, `CircuitMode`, `ComponentInstance`, `Wire`, `CircuitDocument`, `PinDef.implicit`). |
+| `src/core/types.ts` | Core types (`LogicValue`, `CircuitMode`, `ComponentInstance`, `Wire`, `SubcircuitDef`, `CircuitDocument`, `PinDef.implicit`). |
 | `src/core/logic.ts` | Pure 4-state boolean logic and multi-driver net resolution. |
-| `src/core/components.ts` | Declarative registry for shared I/O and standard logic blocks. |
-| `src/core/hc74.ts` | Authentic DIP-14/DIP-16 `74HC` chip definitions (`00`, `02`, `04`, `08`, `32`, `86`, `74`, `138`, `151`, `161`, `283`). |
-| `src/core/engine.ts` | Headless event-driven delta-cycle simulator with union-find nets, contention detection, oscillation guard (`MAX_DELTA_CYCLES = 256`), and implicit `VCC`/`GND` rails. |
-| `src/core/geometry.ts` | Grid snapping, Manhattan routing, collinear cleanup, hit-testing, segment dragging, T-junction dot detection. |
+| `src/core/components.ts` | Declarative registry for shared I/O (including `DIP_SW_4`/`8`, `SEVEN_SEG_2`/`4`, `SUB_IN`/`SUB_OUT`) and standard logic blocks. |
+| `src/core/hc74.ts` | Authentic DIP-14/DIP-16 `74HC` chip definitions (currently `00`, `02`, `04`, `08`, `32`, `86`, `74`, `138`, `151`, `161`, `283`). |
+| `src/core/subcircuits.ts` | Boundary-pin layout, cycle detection (`wouldCreateCycle`), transitive closure bundling, usage cleanup, and `localStorage` IC library. |
+| `src/core/document.ts` | JSON document schema validation (`validateCircuitDocument`), parent wire resync when subcircuit pins change (`syncSubcircuitInstanceWires`), and workspace autosave (`dlls_workspace_v1`). |
+| `src/core/engine.ts` | Headless event-driven delta-cycle simulator with union-find nets, contention detection, oscillation guard (`MAX_DELTA_CYCLES = 256`), implicit `VCC`/`GND` rails, isolated nested `childEngines`, and hierarchical clock collection/toggling. |
+| `src/core/geometry.ts` | Grid snapping, Manhattan routing, collinear cleanup, orthogonal endpoint updates (`updateWireEndpointOrthogonal`), hit-testing, segment dragging, T-junction dot detection. |
 | `src/core/autoRoute.ts` | Grid-based obstacle-aware A\* wire router with bend penalty. |
 | `src/core/clipboard.ts` | Copy/paste/duplicate with internal wire filtering, ID remapping, and circuit bounds for Fit-to-View. |
-| `src/core/truthTable.ts` | Exhaustive truth table generator (up to 6 `SWITCH`/`BUTTON` inputs → 64 rows). |
-| `src/canvas/renderer.ts` | High-DPI Canvas 2D renderer (grid, 4-state wires, junction dots, DIP notches, glowing 7-seg, compact pointed Probe, pin tooltips). |
-| `src/components/CircuitCanvas.tsx` | Canvas interaction state machine (select, pan/hand tool, wire drawing, waypoint/segment dragging, box select, drag-and-drop). |
-| `src/components/TruthTableModal.tsx` | Truth table modal (click a row to apply inputs to the live circuit). |
+| `src/core/truthTable.ts` | Exhaustive truth table generator (up to 6 `SWITCH`/`BUTTON`/`SUB_IN` inputs → 64 rows). |
+| `src/canvas/renderer.ts` | High-DPI Canvas 2D renderer (grid, 4-state wires, junction dots, DIP notches, DIP switches, glowing 1/2/4-digit 7-seg, compact pointed Probe, subcircuit blocks, pin tooltips). |
+| `src/components/CircuitCanvas.tsx` | Canvas interaction state machine (select, pan/hand tool, wire drawing, waypoint/segment dragging, box select, drag-and-drop, double-click subcircuits). |
+| `src/components/TruthTableModal.tsx` | Truth table modal (click a row to apply inputs to the active circuit). |
 | `src/components/WaveformDrawer.tsx` | Auto-scrolling live 4-state timing diagram drawer (64-sample rolling window). |
-| `src/App.tsx` / `src/App.css` | 2-row CAD toolbar, roomier dark-scrollbar collapsible left palette, right inspector, independent per-clock scheduler, JSON import/export. |
+| `src/App.tsx` / `src/App.css` | 2-row CAD toolbar, collapsible left palette + Subcircuits library, breadcrumb bar, right inspector, hierarchical clock scheduler, workspace autosave, validated JSON import/export. |
+| `circuits/*.json` | Hierarchical subcircuit regression test fixtures (`4bit-adder`, `8bit-adder`, `4bit-to-bcd`, `8bit-to-bcd`), verified exhaustively by `src/core/generatedCircuits.test.ts`. |
 
 ---
 
@@ -39,36 +43,45 @@
 * **Phase 2:** Separate `Buffers` category, collapsible accordion palette, Half/Full Adders, Mux/Demux/Decoder, SR/D/JK/T Flip-Flops, 4-bit Hex 7-Segment Display.
 * **Phase 3:** Copy/paste/duplicate (`Ctrl+C/V/D`), Select All (`Ctrl+A`), Fit to View (`F`), wire & multi-select inspector with contention warnings, pin hover tooltips, wire snap dot.
 * **Phase 4:** Truth Table generator, live auto-scrolling Waveform drawer, obstacle-aware A\* Auto-Route.
-* **74HC Mode & Polish:** Separated `Std | 74HC` mode with 11 DIP-14/DIP-16 chips and auto-powered `VCC`/`GND`; 2-row toolbar (no scrollbar); roomier left panel; dark custom scrollbars; editable circuit/export name; blank canvas startup; Hand/Pan tool (`H`); Push Button drag fix; independent per-clock frequencies (`1/2/4/8 Hz` presets + global speed multiplier); compact pointed Logic Probe.
+* **74HC Mode, I/O & Subcircuits:** Separated `Std | 74HC` mode with 11 DIP-14/DIP-16 chips and auto-powered `VCC`/`GND`; `DIP_SW_4`/`8` & `SEVEN_SEG_2`/`4`; independent per-clock frequencies (`1/2/4/8 Hz` + speed multiplier); custom reusable nested Subcircuits with live-instance view & global `localStorage` IC library.
+* **M1 — Stabilization & Quick Fixes:**
+  * Fixed `npm run build` (`tsconfig.app.json` excludes `*.test.ts`).
+  * Fixed subcircuit `handleStep` live-instance view, clocks inside nested/standalone subcircuits, active-scope Waveforms (now also tracking `BUTTON`, `DIP_SW_4`/`8`, `SUB_IN`, `SUB_OUT`) & status-bar counts, and live-view Truth Table row guard.
+  * Automatic orthogonal parent-wire resync when subcircuit boundary pins change, plus orthogonal wire preservation on component drag/rotate.
+  * Added workspace autosave (`localStorage`), strict JSON import validation with user-facing notices, and editable subcircuit `shortName` & `description`.
+
+---
+
+## Active Roadmap (FE Digitalne strukture Alignment)
+* **M2 — Complete FE 74HC Kit & Info Sheets:**
+  * Add remaining 7 chips from the FE lab handbook: `74HC10` (Triple 3-in NAND), `74HC20` (Dual 4-in NAND), `74HC27` (Triple 3-in NOR), `74HC73` (Dual negative-edge JK-FF with non-standard **`VCC=4 / GND=11`**), `74HC139` (Dual 2:4 Decoder), `74HC153` (Dual 4:1 Mux), `74HC390` (Dual Decade Counter `DIV2`+`DIV5`).
+  * Render visible DIP pin numbers (`1..14` / `1..16`) on 74HC chips.
+  * Add Gated `SR_LATCH` and `D_LATCH` (with enable `C`) to `Std` mode.
+  * Build inline **74HC Info / Datasheet Modal** (DIP pinout diagram, pin descriptions, active-low & non-standard power warnings, functional symbol, and truth/function table).
+* **M3 — Timing Simulation, Static Hazards & Race Conditions (Labs 3 & 5):**
+  * Cache `NetGraph` in `SimulationEngine` by topology for fast multi-event simulation.
+  * Optional **Propagation Delay Mode**: discrete-event nanosecond queue, configurable per-gate $\Delta t$, plus optional slight CMOS delay spread/jitter to realistically reproduce Lab 5b gated SR-latch `11 → 00` race conditions.
+  * Upgrade **Timing Diagram** with nanosecond time axis, zoom/pan, glitch visualization (Lab 3d/3e), and arbitrary wire/gate probing.
+* **M4 — Lab-Report PNG/SVG Export & IEC 60617 Symbols:**
+  * Add **IEC 60617** rectangular gate/FF symbol rendering (`&`, `≥1`, `1`, `=1`, bubbles, `>` clock triangle).
+  * High-DPI print-ready **PNG & SVG Exporter** (white background, crisp black lines) supporting both *Simbolni načrt* (symbolic schematic) and *Vezalni načrt* (74HC DIP wiring diagram with optional auto-drawn `VDD`/`GND` bottom bus rails).
+  * Auto-generated **Parts List / BOM** (*Spisek uporabljenih elementov*).
+* **M5 — Refactor, Desktop-Tool UI Overhaul & Tauri Packaging:**
+  * Split monolithic `src/App.tsx` into focused UI components and hooks.
+  * **UI/UX Visual Overhaul *(intentionally deferred until M5)*:** Transition from the current dark webapp/gradient style to a crisp, flat, utilitarian desktop EDA/CAD aesthetic (with Light & Dark themes).
+  * Package cross-platform **Tauri** desktop builds (Windows/Linux/macOS) alongside a zero-install web/PWA release.
 
 ---
 
 ## Known Behavior & Gotchas
-1. **Truth Table input discovery:** `generateTruthTable()` currently sweeps **`SWITCH`** and **`BUTTON`** components only. It does **not** sweep `CLOCK` sources, so circuits driven purely by clocks (like `ProbeAndCLKtest`) show 0 input columns with clocks fixed at `0`.
-2. **Hazards & race conditions (current engine):** Zero-delay delta-cycle settlement returns only the final stable state per `settle()` call.
-   * **Static/dynamic hazards (glitches)** are settled out and not visible in the Waveform drawer.
-   * **Synchronous flip-flop races** are idealized away (zero clock skew / setup / hold skew).
-   * **Unstable feedback loops** are caught by `MAX_DELTA_CYCLES = 256` and flagged as `Oscillation detected`.
-
----
-
-## Future Ideas / Backlog *(not currently scheduled)*
-* **Custom Subcircuits / Reusable ICs (Option B):**
-  * Extend `CircuitDocument` with `subcircuits?: Record<string, SubcircuitDef>`.
-  * Add `SUB_IN` and `SUB_OUT` boundary pin primitives.
-  * Give `SimulationEngine` a `childEngines: Map<string, SimulationEngine>` keyed by instance ID so each IC copy keeps isolated flip-flop state, plus a recursion guard (`activeStack`).
-  * Add breadcrumb editing UX (`Main > MyIC`) by double-clicking any subcircuit block.
-* **Optional Timing / Delay Mode (Hazards & Glitches):**
-  * Add an optional per-gate nanosecond propagation delay queue (e.g., `10 ns` standard, `15 ns` `74HC`) and log intermediate transitions to the Waveform drawer so static-1/0 and dynamic hazards visibly spike on the graph.
-* **Truth Table `CLOCK` option:** *(Deferred / intentional for now)* — keep truth tables focused on `SWITCH`/`BUTTON` combinational inputs rather than sweeping `CLOCK` sources.
-* **Multi-Bit Buses:** Bundle N wires with splitter/combiner blocks and width labels (`[3:0]`).
-* **Desktop Packaging (Tauri):** Wrap the existing Vite web app into a lightweight native Windows `.exe` with native file dialogs.
+1. **Truth Table input discovery:** `generateTruthTable()` currently sweeps **`SWITCH`**, **`BUTTON`**, and **`SUB_IN`** components only (up to 6 inputs). It does not sweep `CLOCK` or `DIP_SW_*` sources yet.
+2. **Hazards & race conditions (until M3):** The current zero-delay delta-cycle engine returns only the final stable state per `settle()` call. Static/dynamic hazards are settled out, and symmetric feedback loops hit `MAX_DELTA_CYCLES = 256` (`Oscillation detected`).
 
 ---
 
 ## Dev Commands
 ```bash
 npm run dev      # Start local Vite dev server
-npm test         # Run Vitest unit tests (23 tests across 6 files)
+npm test         # Run Vitest unit tests (37 tests across 9 files)
 npm run build    # Type-check (tsc -b) and build production bundle
 ```

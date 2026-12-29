@@ -56,7 +56,7 @@ export const WaveformDrawer: React.FC<WaveformDrawerProps> = ({
 
       {channels.length === 0 ? (
         <div className="waveform-empty">
-          Add a Clock, Switch, LED, or Logic Probe to record live signal waveforms.
+          Add a Clock, Switch, Button, DIP Switch, LED, Probe, or Subcircuit Pin to record live waveforms.
         </div>
       ) : (
         <div className="waveform-body">

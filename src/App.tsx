@@ -49,6 +49,7 @@ import {
   COMPONENT_LIST,
   getComponentPins,
   getPinWorldPosition,
+  getPinWorldSide,
 } from './core/components';
 import {
   collectSubcircuitClosure,
@@ -60,8 +61,14 @@ import {
   saveSubcircuitToLibrary,
   wouldCreateCycle,
 } from './core/subcircuits';
+import {
+  loadAutosavedWorkspace,
+  saveAutosavedWorkspace,
+  syncSubcircuitInstanceWires,
+  validateCircuitDocument,
+} from './core/document';
 import { SimulationEngine } from './core/engine';
-import { simplifyPolyline } from './core/geometry';
+import { simplifyPolyline, updateWireEndpointOrthogonal } from './core/geometry';
 import { createStarterCircuit } from './core/starterCircuit';
 import {
   computeCircuitBounds,
@@ -134,8 +141,45 @@ function getTargetScope(
   return root.subcircuits?.[activeId] ?? null;
 }
 
+interface WaveformChannelSpec {
+  key: string;
+  compId: string;
+  pinId: string;
+  label: string;
+}
+
+function getWaveformChannelSpecs(targetDoc: CircuitDocument): WaveformChannelSpec[] {
+  const specs: WaveformChannelSpec[] = [];
+  targetDoc.components.forEach((c, idx) => {
+    const baseLabel = c.props.label?.trim() || `${COMPONENT_DEFS[c.type].shortName}${idx}`;
+    if (
+      c.type === 'CLOCK' ||
+      c.type === 'SWITCH' ||
+      c.type === 'BUTTON' ||
+      c.type === 'SUB_IN'
+    ) {
+      specs.push({ key: c.id, compId: c.id, pinId: 'out', label: baseLabel });
+    } else if (c.type === 'LED' || c.type === 'PROBE' || c.type === 'SUB_OUT') {
+      specs.push({ key: c.id, compId: c.id, pinId: 'in0', label: baseLabel });
+    } else if (c.type === 'DIP_SW_4' || c.type === 'DIP_SW_8') {
+      const count = c.type === 'DIP_SW_4' ? 4 : 8;
+      for (let i = 0; i < count; i++) {
+        specs.push({
+          key: `${c.id}:s${i}`,
+          compId: c.id,
+          pinId: `s${i}`,
+          label: `${baseLabel}.${i}`,
+        });
+      }
+    }
+  });
+  return specs;
+}
+
 export function App() {
-  const [doc, setDoc] = useState<CircuitDocument>(() => createBlankCircuit());
+  const [doc, setDoc] = useState<CircuitDocument>(
+    () => loadAutosavedWorkspace() ?? createBlankCircuit(),
+  );
   const [navStack, setNavStack] = useState<NavFrame[]>([]);
   const [librarySubs, setLibrarySubs] = useState<Record<string, SubcircuitDef>>(() =>
     loadLibrarySubcircuits(),
@@ -283,31 +327,38 @@ export function App() {
     }
   }, [doc.subcircuits, navStack]);
 
+  // Autosave active workspace to localStorage (debounced)
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      saveAutosavedWorkspace(doc);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [doc]);
+
+  // Reset waveform channel buffer when switching between Main and subcircuit scopes
+  const navScopeKey = navStack.map((f) => `${f.subcircuitId}:${f.instanceId ?? 's'}`).join('/');
+  useEffect(() => {
+    setWaveformHistory({});
+  }, [navScopeKey]);
+
   // Record waveform samples when snapshot advances (capped at 64 samples per channel)
   useEffect(() => {
     if (!showWaveforms) return;
-    const tracked = docRef.current.components.filter(
-      (c) =>
-        c.type === 'CLOCK' ||
-        c.type === 'SWITCH' ||
-        c.type === 'LED' ||
-        c.type === 'PROBE',
-    );
-    if (tracked.length === 0) return;
+    const specs = getWaveformChannelSpecs(activeDocRef.current);
+    if (specs.length === 0) return;
 
     setWaveformHistory((prev) => {
       const next: Record<string, Array<0 | 1 | 'X' | 'Z'>> = {};
-      for (const comp of tracked) {
-        const pinId = comp.type === 'LED' || comp.type === 'PROBE' ? 'in0' : 'out';
-        const val = snapshot.pinValues[pinKey(comp.id, pinId)] ?? 'Z';
-        const arr = prev[comp.id] ? [...prev[comp.id], val] : [val];
-        next[comp.id] = arr.length > 64 ? arr.slice(arr.length - 64) : arr;
+      for (const spec of specs) {
+        const val = snapshot.pinValues[pinKey(spec.compId, spec.pinId)] ?? 'Z';
+        const arr = prev[spec.key] ? [...prev[spec.key], val] : [val];
+        next[spec.key] = arr.length > 64 ? arr.slice(arr.length - 64) : arr;
       }
       return next;
     });
   }, [snapshot, showWaveforms]);
 
-  // Independent per-clock frequency scheduler (supports e.g. 1 Hz, 2 Hz, 4 Hz in lockstep)
+  // Independent per-clock frequency scheduler (supports nested subcircuit & standalone clocks)
   useEffect(() => {
     if (!isRunning) return;
     const TICK_MS = 25;
@@ -317,25 +368,31 @@ export function App() {
       const dt = Math.min(200, now - lastTime) * simSpeed;
       lastTime = now;
 
-      const clocks = docRef.current.components.filter((c) => c.type === 'CLOCK');
+      const stack = navStackRef.current;
+      const standalone = stack.length > 0 && !stack.every((f) => Boolean(f.instanceId));
+      const targetEngine = standalone ? standaloneEngineRef.current : engineRef.current;
+      const targetDoc = standalone ? activeDocRef.current : docRef.current;
+      const phasePrefix = standalone ? 'standalone:' : 'main:';
+
+      const clocks = targetEngine.collectClocks(targetDoc);
       if (clocks.length === 0) return;
 
-      const toToggle: string[] = [];
+      const toToggle = new Set<string>();
       for (const clk of clocks) {
-        const freq = Math.max(0.25, Math.min(16, clk.props.frequency ?? 1));
-        const halfPeriodMs = 500 / freq;
-        const elapsed = (clockPhaseRef.current.get(clk.id) ?? 0) + dt;
+        const halfPeriodMs = 500 / clk.frequency;
+        const phaseKey = `${phasePrefix}${clk.pathKey}`;
+        const elapsed = (clockPhaseRef.current.get(phaseKey) ?? 0) + dt;
         if (elapsed >= halfPeriodMs) {
-          clockPhaseRef.current.set(clk.id, elapsed % halfPeriodMs);
-          toToggle.push(clk.id);
+          clockPhaseRef.current.set(phaseKey, elapsed % halfPeriodMs);
+          toToggle.add(clk.pathKey);
         } else {
-          clockPhaseRef.current.set(clk.id, elapsed);
+          clockPhaseRef.current.set(phaseKey, elapsed);
         }
       }
 
-      if (toToggle.length > 0) {
-        engineRef.current.toggleClocks(docRef.current, toToggle);
-        setSnapshot(computeDisplayedSnapshot(docRef.current, navStackRef.current));
+      if (toToggle.size > 0) {
+        targetEngine.toggleClocksByPath(targetDoc, toToggle);
+        setSnapshot(computeDisplayedSnapshot(docRef.current, stack));
       }
     }, TICK_MS);
     return () => window.clearInterval(timer);
@@ -356,7 +413,12 @@ export function App() {
     (updater: (scope: { components: ComponentInstance[]; wires: Wire[] }, root: CircuitDocument) => void) => {
       commitDoc((draft) => {
         const scope = getTargetScope(draft, navStackRef.current);
-        if (scope) updater(scope, draft);
+        if (scope) {
+          updater(scope, draft);
+          if (navStackRef.current.length > 0) {
+            syncSubcircuitInstanceWires(draft);
+          }
+        }
       });
     },
     [commitDoc],
@@ -368,7 +430,12 @@ export function App() {
       setDoc((prev) => {
         const next = cloneDoc(prev);
         const scope = getTargetScope(next, navStackRef.current);
-        if (scope) updater(scope, next);
+        if (scope) {
+          updater(scope, next);
+          if (navStackRef.current.length > 0) {
+            syncSubcircuitInstanceWires(next);
+          }
+        }
         return next;
       });
     },
@@ -417,24 +484,33 @@ export function App() {
         if (!selectedCompIds.has(comp.id)) continue;
         comp.rotation = ((comp.rotation + 90) % 360) as Rotation;
       }
-      // Keep attached wire endpoints pinned to rotated pins
+      // Keep attached wire endpoints pinned & orthogonal to rotated pins
       const compMap = new Map(scope.components.map((c) => [c.id, c]));
       for (const wire of scope.wires) {
         if (wire.start.kind === 'pin' && wire.start.componentId && wire.start.pinId) {
           const c = compMap.get(wire.start.componentId);
           const p = c && getComponentPins(c, root.subcircuits).find((x) => x.id === wire.start.pinId);
-          if (c && p && wire.points.length > 0) {
-            wire.points[0] = getPinWorldPosition(c, p, root.subcircuits);
+          if (c && p && selectedCompIds.has(c.id) && wire.points.length > 0) {
+            wire.points = updateWireEndpointOrthogonal(
+              wire.points,
+              true,
+              getPinWorldPosition(c, p, root.subcircuits),
+              getPinWorldSide(c, p),
+            );
           }
         }
         if (wire.end.kind === 'pin' && wire.end.componentId && wire.end.pinId) {
           const c = compMap.get(wire.end.componentId);
           const p = c && getComponentPins(c, root.subcircuits).find((x) => x.id === wire.end.pinId);
-          if (c && p && wire.points.length > 0) {
-            wire.points[wire.points.length - 1] = getPinWorldPosition(c, p, root.subcircuits);
+          if (c && p && selectedCompIds.has(c.id) && wire.points.length > 0) {
+            wire.points = updateWireEndpointOrthogonal(
+              wire.points,
+              false,
+              getPinWorldPosition(c, p, root.subcircuits),
+              getPinWorldSide(c, p),
+            );
           }
         }
-        wire.points = simplifyPolyline(wire.points);
       }
     });
   }, [selectedCompIds, commitActive]);
@@ -772,39 +848,70 @@ export function App() {
         root: CircuitDocument,
       ) => {
         const compMap = new Map<string, ComponentInstance>();
+        const deltas = new Map<string, Point>();
         for (const comp of scope.components) {
           const p = positions[comp.id];
           if (p) {
+            deltas.set(comp.id, { x: p.x - comp.x, y: p.y - comp.y });
             comp.x = p.x;
             comp.y = p.y;
           }
           compMap.set(comp.id, comp);
         }
-        // Keep wire endpoints attached to moved component pins
+        // Keep wire endpoints attached & strictly orthogonal when blocks move
         for (const wire of scope.wires) {
-          let changed = false;
-          if (wire.start.kind === 'pin' && wire.start.componentId && wire.start.pinId) {
+          const startMoved =
+            wire.start.kind === 'pin' && wire.start.componentId
+              ? deltas.get(wire.start.componentId)
+              : undefined;
+          const endMoved =
+            wire.end.kind === 'pin' && wire.end.componentId
+              ? deltas.get(wire.end.componentId)
+              : undefined;
+
+          // If both endpoints moved together by the exact same delta, translate the whole wire rigidly
+          if (
+            startMoved &&
+            endMoved &&
+            startMoved.x === endMoved.x &&
+            startMoved.y === endMoved.y
+          ) {
+            wire.points = simplifyPolyline(
+              wire.points.map((pt) => ({
+                x: pt.x + startMoved.x,
+                y: pt.y + startMoved.y,
+              })),
+            );
+            continue;
+          }
+
+          if (startMoved && wire.start.componentId && wire.start.pinId) {
             const c = compMap.get(wire.start.componentId);
             const pin =
               c && getComponentPins(c, root.subcircuits).find((x) => x.id === wire.start.pinId);
-            if (c && pin && positions[c.id]) {
+            if (c && pin) {
               const newPos = getPinWorldPosition(c, pin, root.subcircuits);
-              wire.points[0] = newPos;
-              changed = true;
+              wire.points = updateWireEndpointOrthogonal(
+                wire.points,
+                true,
+                newPos,
+                getPinWorldSide(c, pin),
+              );
             }
           }
-          if (wire.end.kind === 'pin' && wire.end.componentId && wire.end.pinId) {
+          if (endMoved && wire.end.componentId && wire.end.pinId) {
             const c = compMap.get(wire.end.componentId);
             const pin =
               c && getComponentPins(c, root.subcircuits).find((x) => x.id === wire.end.pinId);
-            if (c && pin && positions[c.id]) {
+            if (c && pin) {
               const newPos = getPinWorldPosition(c, pin, root.subcircuits);
-              wire.points[wire.points.length - 1] = newPos;
-              changed = true;
+              wire.points = updateWireEndpointOrthogonal(
+                wire.points,
+                false,
+                newPos,
+                getPinWorldSide(c, pin),
+              );
             }
-          }
-          if (changed) {
-            wire.points = simplifyPolyline(wire.points);
           }
         }
       };
@@ -898,31 +1005,36 @@ export function App() {
   );
 
   const handleStep = () => {
-    const clocks = doc.components.filter((c) => c.type === 'CLOCK');
+    const standalone = navStack.length > 0 && !isLiveInstanceView;
+    const targetEngine = standalone ? standaloneEngineRef.current : engineRef.current;
+    const targetDoc = standalone ? activeDoc : doc;
+    const phasePrefix = standalone ? 'standalone:' : 'main:';
+
+    const clocks = targetEngine.collectClocks(targetDoc);
     if (clocks.length === 0) return;
+
     // Advance time to the next clock edge so multi-frequency clocks step cleanly in binary order
     let minRemaining = Infinity;
     for (const clk of clocks) {
-      const freq = Math.max(0.25, Math.min(16, clk.props.frequency ?? 1));
-      const halfPeriodMs = 500 / freq;
-      const elapsed = clockPhaseRef.current.get(clk.id) ?? 0;
+      const halfPeriodMs = 500 / clk.frequency;
+      const elapsed = clockPhaseRef.current.get(`${phasePrefix}${clk.pathKey}`) ?? 0;
       const rem = halfPeriodMs - elapsed;
       if (rem < minRemaining) minRemaining = rem;
     }
-    const toToggle: string[] = [];
+    const toToggle = new Set<string>();
     for (const clk of clocks) {
-      const freq = Math.max(0.25, Math.min(16, clk.props.frequency ?? 1));
-      const halfPeriodMs = 500 / freq;
-      const elapsed = (clockPhaseRef.current.get(clk.id) ?? 0) + minRemaining;
+      const halfPeriodMs = 500 / clk.frequency;
+      const phaseKey = `${phasePrefix}${clk.pathKey}`;
+      const elapsed = (clockPhaseRef.current.get(phaseKey) ?? 0) + minRemaining;
       if (elapsed >= halfPeriodMs - 0.5) {
-        clockPhaseRef.current.set(clk.id, Math.max(0, elapsed - halfPeriodMs));
-        toToggle.push(clk.id);
+        clockPhaseRef.current.set(phaseKey, Math.max(0, elapsed - halfPeriodMs));
+        toToggle.add(clk.pathKey);
       } else {
-        clockPhaseRef.current.set(clk.id, elapsed);
+        clockPhaseRef.current.set(phaseKey, elapsed);
       }
     }
-    engineRef.current.toggleClocks(doc, toToggle);
-    setSnapshot(engineRef.current.settle(doc));
+    targetEngine.toggleClocksByPath(targetDoc, toToggle);
+    setSnapshot(computeDisplayedSnapshot(doc, navStack));
   };
 
   const handleResetSim = () => {
@@ -951,6 +1063,10 @@ export function App() {
   };
 
   const handleApplyTruthTableRow = (assignments: Record<string, 0 | 1>) => {
+    if (isLiveInstanceView) {
+      showNotice('Live instance view: open subcircuit standalone or toggle inputs in the parent circuit.');
+      return;
+    }
     updateActiveLive((scope) => {
       for (const comp of scope.components) {
         if (comp.id in assignments) {
@@ -961,20 +1077,12 @@ export function App() {
   };
 
   const waveformChannels = useMemo<WaveformChannel[]>(() => {
-    return doc.components
-      .filter(
-        (c) =>
-          c.type === 'CLOCK' ||
-          c.type === 'SWITCH' ||
-          c.type === 'LED' ||
-          c.type === 'PROBE',
-      )
-      .map((c, idx) => ({
-        id: c.id,
-        label: c.props.label?.trim() || `${COMPONENT_DEFS[c.type].shortName}${idx}`,
-        samples: waveformHistory[c.id] ?? [],
-      }));
-  }, [doc.components, waveformHistory]);
+    return getWaveformChannelSpecs(activeDoc).map((spec) => ({
+      id: spec.key,
+      label: spec.label,
+      samples: waveformHistory[spec.key] ?? [],
+    }));
+  }, [activeDoc, waveformHistory]);
 
   const handleExport = () => {
     const safeName = (doc.name.trim() || 'untitled-circuit')
@@ -999,22 +1107,30 @@ export function App() {
       if (!file) return;
       try {
         const text = await file.text();
-        const parsed = JSON.parse(text) as CircuitDocument;
-        if (Array.isArray(parsed.components) && Array.isArray(parsed.wires)) {
-          commitDoc((draft) => {
-            draft.name = parsed.name || 'Imported Circuit';
-            draft.mode = parsed.mode === '74hc' ? '74hc' : 'standard';
-            draft.components = parsed.components;
-            draft.wires = parsed.wires;
-            draft.subcircuits =
-              parsed.subcircuits && typeof parsed.subcircuits === 'object'
-                ? parsed.subcircuits
-                : {};
-          });
-          setNavStack([]);
+        const parsed: unknown = JSON.parse(text);
+        const result = validateCircuitDocument(parsed);
+        if (!result.ok) {
+          showNotice(`Import failed: ${result.error}`);
+          return;
         }
+        clockPhaseRef.current.clear();
+        engineRef.current.reset();
+        standaloneEngineRef.current.reset();
+        setWaveformHistory({});
+        setSelectedCompIds(new Set());
+        setSelectedWireIds(new Set());
+        setNavStack([]);
+        commitDoc((draft) => {
+          draft.version = result.doc.version;
+          draft.name = result.doc.name;
+          draft.mode = result.doc.mode;
+          draft.components = result.doc.components;
+          draft.wires = result.doc.wires;
+          draft.subcircuits = result.doc.subcircuits ?? {};
+        });
+        showNotice(`Imported "${result.doc.name}"`);
       } catch {
-        // Ignore malformed JSON silently in MVP
+        showNotice('Import failed: file is not valid JSON.');
       }
     };
     input.click();
@@ -1521,7 +1637,10 @@ export function App() {
                         setDoc((prev) => {
                           const next = cloneDoc(prev);
                           const s = next.subcircuits?.[activeSubDef.id];
-                          if (s) s.name = nextName;
+                          if (s) {
+                            s.name = nextName;
+                            syncSubcircuitInstanceWires(next);
+                          }
                           return next;
                         });
                       }}
@@ -1595,32 +1714,79 @@ export function App() {
                   : COMPONENT_DEFS[selectedComp.type].description}
               </div>
 
-              {selectedComp.type === 'SUBCIRCUIT' && selectedComp.props.subcircuitId && (
-                <div className="sub-inspector-actions">
-                  <button
-                    className="secondary-btn"
-                    onClick={() =>
-                      handleOpenSubcircuit(selectedComp.props.subcircuitId!, selectedComp.id)
-                    }
-                  >
-                    <span className="btn-inline">
-                      <Pencil size={13} />
-                      Open / Edit Subcircuit
-                    </span>
-                  </button>
-                  <button
-                    className="secondary-btn subtle"
-                    onClick={() =>
-                      handleSaveSubcircuitToLibrary(selectedComp.props.subcircuitId!)
-                    }
-                  >
-                    <span className="btn-inline">
-                      <Bookmark size={13} />
-                      Save to Library
-                    </span>
-                  </button>
-                </div>
-              )}
+              {selectedComp.type === 'SUBCIRCUIT' && selectedComp.props.subcircuitId && (() => {
+                const subDef = doc.subcircuits?.[selectedComp.props.subcircuitId];
+                return (
+                  <>
+                    <div className="sub-inspector-actions">
+                      <button
+                        className="secondary-btn"
+                        onClick={() =>
+                          handleOpenSubcircuit(selectedComp.props.subcircuitId!, selectedComp.id)
+                        }
+                      >
+                        <span className="btn-inline">
+                          <Pencil size={13} />
+                          Open / Edit Subcircuit
+                        </span>
+                      </button>
+                      <button
+                        className="secondary-btn subtle"
+                        onClick={() =>
+                          handleSaveSubcircuitToLibrary(selectedComp.props.subcircuitId!)
+                        }
+                      >
+                        <span className="btn-inline">
+                          <Bookmark size={13} />
+                          Save to Library
+                        </span>
+                      </button>
+                    </div>
+                    {subDef && (
+                      <>
+                        <div className="prop-field">
+                          <label>Chip Code (Short Name)</label>
+                          <input
+                            type="text"
+                            maxLength={8}
+                            value={subDef.shortName ?? ''}
+                            placeholder={getSubcircuitShortName(subDef)}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setDoc((prev) => {
+                                const next = cloneDoc(prev);
+                                const s = next.subcircuits?.[subDef.id];
+                                if (s) {
+                                  s.shortName = val;
+                                  syncSubcircuitInstanceWires(next);
+                                }
+                                return next;
+                              });
+                            }}
+                          />
+                        </div>
+                        <div className="prop-field">
+                          <label>Description</label>
+                          <input
+                            type="text"
+                            value={subDef.description ?? ''}
+                            placeholder="Optional IC description"
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setDoc((prev) => {
+                                const next = cloneDoc(prev);
+                                const s = next.subcircuits?.[subDef.id];
+                                if (s) s.description = val;
+                                return next;
+                              });
+                            }}
+                          />
+                        </div>
+                      </>
+                    )}
+                  </>
+                );
+              })()}
 
               <div className="prop-field">
                 <label>Label</label>
@@ -1703,7 +1869,7 @@ export function App() {
                     value={selectedComp.props.frequency ?? 1}
                     onChange={(e) => {
                       const freq = Number(e.target.value);
-                      clockPhaseRef.current.set(selectedComp.id, 0);
+                      clockPhaseRef.current.clear();
                       updateActiveLive((scope) => {
                         const c = scope.components.find((x) => x.id === selectedComp.id);
                         if (c) c.props.frequency = freq;
@@ -1716,7 +1882,7 @@ export function App() {
                         key={f}
                         className={`freq-pill ${(selectedComp.props.frequency ?? 1) === f ? 'active' : ''}`}
                         onClick={() => {
-                          clockPhaseRef.current.set(selectedComp.id, 0);
+                          clockPhaseRef.current.clear();
                           commitActive((scope) => {
                             const c = scope.components.find((x) => x.id === selectedComp.id);
                             if (c) c.props.frequency = f;
@@ -1844,6 +2010,70 @@ export function App() {
                 Delete Selection (Del)
               </button>
             </div>
+          ) : activeSubDef ? (
+            <div className="inspector-body">
+              <div className="inspector-title">Subcircuit: {activeSubDef.name}</div>
+              <div className="inspector-desc">
+                Edit IC metadata below, or select a block/wire inside this subcircuit.
+              </div>
+              <div className="prop-field">
+                <label>Name</label>
+                <input
+                  type="text"
+                  value={activeSubDef.name}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setDoc((prev) => {
+                      const next = cloneDoc(prev);
+                      const s = next.subcircuits?.[activeSubDef.id];
+                      if (s) {
+                        s.name = val;
+                        syncSubcircuitInstanceWires(next);
+                      }
+                      return next;
+                    });
+                  }}
+                />
+              </div>
+              <div className="prop-field">
+                <label>Chip Code (Short Name)</label>
+                <input
+                  type="text"
+                  maxLength={8}
+                  value={activeSubDef.shortName ?? ''}
+                  placeholder={getSubcircuitShortName(activeSubDef)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setDoc((prev) => {
+                      const next = cloneDoc(prev);
+                      const s = next.subcircuits?.[activeSubDef.id];
+                      if (s) {
+                        s.shortName = val;
+                        syncSubcircuitInstanceWires(next);
+                      }
+                      return next;
+                    });
+                  }}
+                />
+              </div>
+              <div className="prop-field">
+                <label>Description</label>
+                <input
+                  type="text"
+                  value={activeSubDef.description ?? ''}
+                  placeholder="Optional IC description"
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setDoc((prev) => {
+                      const next = cloneDoc(prev);
+                      const s = next.subcircuits?.[activeSubDef.id];
+                      if (s) s.description = val;
+                      return next;
+                    });
+                  }}
+                />
+              </div>
+            </div>
           ) : (
             <div className="inspector-empty">
               <p>Select a component or wire to inspect its properties.</p>
@@ -1885,8 +2115,8 @@ export function App() {
           {snapshot.oscillating && (
             <span className="osc-warning">Oscillation detected</span>
           )}
-          <span>{doc.components.length} blocks</span>
-          <span>{doc.wires.length} wires</span>
+          <span>{activeDoc.components.length} blocks</span>
+          <span>{activeDoc.wires.length} wires</span>
           <span>Tick {snapshot.tickCount}</span>
           <span>
             ({cursorWorld.x}, {cursorWorld.y})

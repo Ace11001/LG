@@ -221,6 +221,107 @@ export class SimulationEngine {
     }
   }
 
+  /**
+   * Collects all CLOCK components across the circuit hierarchy (including clocks
+   * nested inside SUBCIRCUIT instances) with unique per-instance path keys.
+   */
+  collectClocks(
+    doc: CircuitDocument,
+    subcircuitsOverride?: Record<string, SubcircuitDef>,
+    prefix = '',
+    activeStack?: Set<string>,
+  ): Array<{ pathKey: string; frequency: number }> {
+    const subcircuits = subcircuitsOverride ?? doc.subcircuits ?? {};
+    const stack = activeStack ?? new Set<string>();
+    const results: Array<{ pathKey: string; frequency: number }> = [];
+
+    for (const comp of doc.components) {
+      if (comp.type === 'CLOCK') {
+        const pathKey = prefix ? `${prefix}/${comp.id}` : comp.id;
+        results.push({
+          pathKey,
+          frequency: Math.max(0.25, Math.min(16, comp.props.frequency ?? 1)),
+        });
+      } else if (comp.type === 'SUBCIRCUIT' && comp.props.subcircuitId) {
+        const sub = subcircuits[comp.props.subcircuitId];
+        if (!sub || stack.has(sub.id)) continue;
+        const nextStack = new Set(stack);
+        nextStack.add(sub.id);
+        const childPrefix = prefix ? `${prefix}/${comp.id}` : comp.id;
+        const childDoc: CircuitDocument = {
+          version: 1,
+          name: sub.name,
+          mode: sub.mode,
+          components: sub.components,
+          wires: sub.wires,
+          subcircuits,
+        };
+        results.push(
+          ...this.collectClocks(childDoc, subcircuits, childPrefix, nextStack),
+        );
+      }
+    }
+
+    return results;
+  }
+
+  /**
+   * Toggles clocks matching hierarchical path keys across the root circuit and
+   * any nested subcircuit childEngines.
+   */
+  toggleClocksByPath(
+    doc: CircuitDocument,
+    pathKeys: Set<string>,
+    subcircuitsOverride?: Record<string, SubcircuitDef>,
+    prefix = '',
+    activeStack?: Set<string>,
+  ): void {
+    if (pathKeys.size === 0) return;
+    const subcircuits = subcircuitsOverride ?? doc.subcircuits ?? {};
+    const stack = activeStack ?? new Set<string>();
+
+    for (const comp of doc.components) {
+      if (comp.type === 'CLOCK') {
+        const pathKey = prefix ? `${prefix}/${comp.id}` : comp.id;
+        if (pathKeys.has(pathKey)) {
+          const state = this.getInternalState(comp.id);
+          state.clk = state.clk === 1 ? 0 : 1;
+        }
+      } else if (comp.type === 'SUBCIRCUIT' && comp.props.subcircuitId) {
+        const sub = subcircuits[comp.props.subcircuitId];
+        if (!sub || stack.has(sub.id)) continue;
+        const childPrefix = prefix ? `${prefix}/${comp.id}` : comp.id;
+        const hasMatch = Array.from(pathKeys).some((k) =>
+          k.startsWith(`${childPrefix}/`),
+        );
+        if (!hasMatch) continue;
+
+        let child = this.childEngines.get(comp.id);
+        if (!child) {
+          child = new SimulationEngine();
+          this.childEngines.set(comp.id, child);
+        }
+        const nextStack = new Set(stack);
+        nextStack.add(sub.id);
+        const childDoc: CircuitDocument = {
+          version: 1,
+          name: sub.name,
+          mode: sub.mode,
+          components: sub.components,
+          wires: sub.wires,
+          subcircuits,
+        };
+        child.toggleClocksByPath(
+          childDoc,
+          pathKeys,
+          subcircuits,
+          childPrefix,
+          nextStack,
+        );
+      }
+    }
+  }
+
   private getInternalState(compId: string): Record<string, unknown> {
     let state = this.internalState.get(compId);
     if (!state) {

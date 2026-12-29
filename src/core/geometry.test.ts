@@ -4,6 +4,7 @@ import {
   dragWireSegment,
   routeOrthogonal,
   simplifyPolyline,
+  updateWireEndpointOrthogonal,
 } from './geometry';
 import type { Wire } from './types';
 
@@ -77,5 +78,44 @@ describe('Orthogonal wire geometry', () => {
     };
     const dots = computeJunctionDots([w1, w2]);
     expect(dots).toEqual([{ x: 60, y: 0 }]);
+  });
+
+  it('keeps wire segments strictly orthogonal when endpoints move', () => {
+    const assertOrthogonal = (pts: Array<{ x: number; y: number }>) => {
+      expect(pts.length).toBeGreaterThanOrEqual(2);
+      for (let i = 0; i < pts.length - 1; i++) {
+        expect(pts[i].x === pts[i + 1].x || pts[i].y === pts[i + 1].y).toBe(true);
+      }
+    };
+
+    // 2-point straight wire moving vertically off-axis
+    const fromStraight = updateWireEndpointOrthogonal(
+      [
+        { x: 0, y: 0 },
+        { x: 100, y: 0 },
+      ],
+      true,
+      { x: 20, y: 40 },
+      'right',
+    );
+    expect(fromStraight[0]).toEqual({ x: 20, y: 40 });
+    expect(fromStraight[fromStraight.length - 1]).toEqual({ x: 100, y: 0 });
+    assertOrthogonal(fromStraight);
+
+    // 4-point Z-wire moving end pin
+    const fromZ = updateWireEndpointOrthogonal(
+      [
+        { x: 0, y: 0 },
+        { x: 60, y: 0 },
+        { x: 60, y: 80 },
+        { x: 120, y: 80 },
+      ],
+      false,
+      { x: 140, y: 120 },
+      'left',
+    );
+    expect(fromZ[0]).toEqual({ x: 0, y: 0 });
+    expect(fromZ[fromZ.length - 1]).toEqual({ x: 140, y: 120 });
+    assertOrthogonal(fromZ);
   });
 });

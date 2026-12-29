@@ -274,4 +274,72 @@ describe('Subcircuits & reusable ICs', () => {
     expect(doc.components.map((c) => c.id)).toEqual(['sw']);
     expect(doc.wires).toHaveLength(0);
   });
+
+  it('collects and toggles clocks nested inside subcircuit instances', () => {
+    const clk: ComponentInstance = {
+      id: 'inner_clk',
+      type: 'CLOCK',
+      x: 0,
+      y: 60,
+      rotation: 0,
+      props: { frequency: 2 },
+    };
+    const outQ: ComponentInstance = {
+      id: 'clk_out',
+      type: 'SUB_OUT',
+      x: 180,
+      y: 60,
+      rotation: 0,
+      props: { label: 'CLK' },
+    };
+    const oscSub: SubcircuitDef = {
+      id: 'sub_osc',
+      name: 'Osc',
+      mode: 'standard',
+      components: [clk, outQ],
+      wires: [wirePins('wc1', clk, 'out', outQ, 'in0')],
+    };
+    const subcircuits = { [oscSub.id]: oscSub };
+    const inst1: ComponentInstance = {
+      id: 'osc1',
+      type: 'SUBCIRCUIT',
+      x: 80,
+      y: 40,
+      rotation: 0,
+      props: { subcircuitId: oscSub.id },
+    };
+    const inst2: ComponentInstance = {
+      id: 'osc2',
+      type: 'SUBCIRCUIT',
+      x: 80,
+      y: 180,
+      rotation: 0,
+      props: { subcircuitId: oscSub.id },
+    };
+    const doc: CircuitDocument = {
+      version: 1,
+      name: 'nested-clocks',
+      mode: 'standard',
+      components: [inst1, inst2],
+      wires: [],
+      subcircuits,
+    };
+
+    const engine = new SimulationEngine();
+    const clocks = engine.collectClocks(doc);
+    expect(clocks).toEqual([
+      { pathKey: 'osc1/inner_clk', frequency: 2 },
+      { pathKey: 'osc2/inner_clk', frequency: 2 },
+    ]);
+
+    let snap = engine.settle(doc);
+    expect(snap.pinValues[pinKey('osc1', 'clk_out')]).toBe(0);
+    expect(snap.pinValues[pinKey('osc2', 'clk_out')]).toBe(0);
+
+    // Toggle only inst1's internal clock
+    engine.toggleClocksByPath(doc, new Set(['osc1/inner_clk']));
+    snap = engine.settle(doc);
+    expect(snap.pinValues[pinKey('osc1', 'clk_out')]).toBe(1);
+    expect(snap.pinValues[pinKey('osc2', 'clk_out')]).toBe(0);
+  });
 });

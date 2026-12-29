@@ -129,6 +129,60 @@ export function routeOrthogonal(
   return simplifyPolyline([from, { x: from.x, y: to.y }, to]);
 }
 
+/**
+ * Updates one endpoint of an existing wire polyline to `newPos` while preserving
+ * strict orthogonality (never creating diagonal segments when blocks move or rotate).
+ */
+export function updateWireEndpointOrthogonal(
+  points: Point[],
+  isStart: boolean,
+  newPos: Point,
+  pinSide?: PinSide,
+): Point[] {
+  if (points.length === 0) return [{ x: newPos.x, y: newPos.y }];
+  if (points.length === 1) return [{ x: newPos.x, y: newPos.y }];
+
+  if (points.length === 2) {
+    return isStart
+      ? routeOrthogonal(newPos, points[1], pinSide)
+      : routeOrthogonal(points[0], newPos, undefined, pinSide);
+  }
+
+  const pts = points.map((p) => ({ x: p.x, y: p.y }));
+  if (isStart) {
+    const p0 = pts[0];
+    const p1 = pts[1];
+    if (Math.abs(p0.y - p1.y) < 1) {
+      pts[0] = { x: newPos.x, y: newPos.y };
+      pts[1] = { x: p1.x, y: newPos.y };
+      return simplifyPolyline(pts);
+    }
+    if (Math.abs(p0.x - p1.x) < 1) {
+      pts[0] = { x: newPos.x, y: newPos.y };
+      pts[1] = { x: newPos.x, y: p1.y };
+      return simplifyPolyline(pts);
+    }
+    const seg = routeOrthogonal(newPos, p1, pinSide);
+    return simplifyPolyline([...seg, ...pts.slice(2)]);
+  } else {
+    const last = pts.length - 1;
+    const pLast = pts[last];
+    const pPrev = pts[last - 1];
+    if (Math.abs(pLast.y - pPrev.y) < 1) {
+      pts[last] = { x: newPos.x, y: newPos.y };
+      pts[last - 1] = { x: pPrev.x, y: newPos.y };
+      return simplifyPolyline(pts);
+    }
+    if (Math.abs(pLast.x - pPrev.x) < 1) {
+      pts[last] = { x: newPos.x, y: newPos.y };
+      pts[last - 1] = { x: newPos.x, y: pPrev.y };
+      return simplifyPolyline(pts);
+    }
+    const seg = routeOrthogonal(pPrev, newPos, undefined, pinSide);
+    return simplifyPolyline([...pts.slice(0, last - 1), ...seg]);
+  }
+}
+
 /** Distance from point p to line segment [a, b] */
 export function distanceToSegment(p: Point, a: Point, b: Point): number {
   const dx = b.x - a.x;
